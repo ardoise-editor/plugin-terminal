@@ -660,18 +660,44 @@ mod tests {
     fn text_sent_from_the_editor_waits_on_the_command_line() {
         let mut s = three();
         let session = s.tabs[2].session.clone();
-        // A shell that takes pastes as such: nothing runs by itself.
-        session.write(b"bind 'set enable-bracketed-paste on'; echo ready-$((1+1))\n");
-        assert!(wait_for(&session, "ready-2"));
+        // A program that takes pastes as such (as a shell with them on does,
+        // the shell of the machine or not), and shows what it is given.
+        session.write(b"printf '\\033[?2004h'; cat -v\n");
         assert!(wait_until(|| session
             .with_parser(|p| p.screen().bracketed_paste())
             .unwrap()));
+        // The escape that came with the text is gone: it cannot end the paste
+        // early (what is left of it is plain text).
         s.send_text("echo sent-$((2+3))\x1b[201~\r\n");
-        assert!(wait_for(&session, "echo sent-$((2+3))"));
+        assert!(
+            wait_for(&session, "^[[200~echo sent-$((2+3))[201~^[[201~"),
+            "{}",
+            text(&session)
+        );
+        // It is only the text: nothing ran, and nothing was entered.
         std::thread::sleep(Duration::from_millis(300));
         assert!(!text(&session).contains("sent-5"), "{}", text(&session));
-        session.write(b"\r");
-        assert!(wait_for(&session, "\nsent-5"));
+    }
+
+    #[test]
+    fn text_sent_from_the_editor_is_typed_where_pastes_are_not_taken_as_such() {
+        let mut s = three();
+        let session = s.tabs[2].session.clone();
+        // (`exec`: a shell would turn the mode on again at its next prompt.)
+        session.write(b"printf '\\033[?2004l'; exec cat -v\n");
+        assert!(wait_for(&session, "2004l"));
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!session
+            .with_parser(|p| p.screen().bracketed_paste())
+            .unwrap());
+        s.send_text("one\ntwo");
+        // Shown as typed, then given back by `cat` once the line is entered.
+        assert!(
+            wait_until(|| text(&session).matches("one").count() >= 2),
+            "{}",
+            text(&session)
+        );
+        assert!(!text(&session).contains("^[[200~"), "{}", text(&session));
     }
 
     #[test]
