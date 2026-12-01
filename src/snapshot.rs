@@ -44,6 +44,12 @@ pub fn lines(screen: &vt100::Screen) -> Vec<Vec<Run>> {
                     blank && cell.bgcolor() == vt100::Color::Default && !cell.inverse();
                 if plain_blank {
                     // Kept inside a run (the columns follow), dropped at its end.
+                    // A run that paints (a background, reverse video, a line
+                    // under) stops there: the blank is not part of it.
+                    let paints = runs
+                        .last()
+                        .is_some_and(|r| r.bg.is_some() || r.inverse || r.underline);
+                    open &= !paints;
                     if open {
                         if let Some(run) = runs.last_mut() {
                             run.text.push(' ');
@@ -98,8 +104,9 @@ pub fn lines(screen: &vt100::Screen) -> Vec<Vec<Run>> {
         .collect()
 }
 
-/// The whole screen node.
-pub fn screen(id: &str, screen: &vt100::Screen, dir: &std::path::Path, highlight: &str) -> Screen {
+/// The whole screen node: what is on screen and the modes of the program.
+/// What comes from the panel (selection, search, menu, font) is added by it.
+pub fn screen(id: &str, screen: &vt100::Screen, dir: &std::path::Path, top: u64) -> Screen {
     let cursor =
         (!screen.hide_cursor() && screen.scrollback() == 0).then(|| screen.cursor_position());
     let mouse = match screen.mouse_protocol_mode() {
@@ -109,9 +116,10 @@ pub fn screen(id: &str, screen: &vt100::Screen, dir: &std::path::Path, highlight
         vt100::MouseProtocolMode::ButtonMotion => MouseMode::ButtonMotion,
         vt100::MouseProtocolMode::AnyMotion => MouseMode::AnyMotion,
     };
+    let rows = screen.size().0.get();
     Screen {
         id: id.to_string(),
-        size: (screen.size().0.get(), screen.size().1.get()),
+        size: (rows, screen.size().1.get()),
         lines: lines(screen),
         cursor,
         app_cursor: screen.application_cursor(),
@@ -120,7 +128,9 @@ pub fn screen(id: &str, screen: &vt100::Screen, dir: &std::path::Path, highlight
         mouse_sgr: screen.mouse_protocol_encoding() == vt100::MouseProtocolEncoding::Sgr,
         alternate: screen.alternate_screen(),
         dir: (!dir.as_os_str().is_empty()).then(|| dir.to_path_buf()),
-        highlight: highlight.to_string(),
+        top: Some(top),
+        wrapped: (0..rows).map(|row| screen.row_wrapped(row)).collect(),
+        ..Screen::default()
     }
 }
 
@@ -148,6 +158,28 @@ mod tests {
     }
 
     #[test]
+    fn what_is_painted_stops_where_the_text_does() {
+        // What zsh writes after a paste: the text in reverse video, alone.
+        let p = parsed(b"$ \x1b[7mword\x1b[27m\r\n\x1b[41mred\x1b[0m  x\r\n\x1b[4mline\x1b[0m   y");
+        let lines = lines(p.screen());
+        let runs = |row: usize| -> Vec<(u16, &str)> {
+            lines[row]
+                .iter()
+                .map(|r| (r.col, r.text.as_str()))
+                .collect()
+        };
+        assert_eq!(runs(0), [(0, "$"), (2, "word")]);
+        assert!(lines[0][1].inverse);
+        // A background and a line under the text don't go on either.
+        assert_eq!(runs(1), [(0, "red"), (5, "x")]);
+        assert_eq!(runs(2), [(0, "line"), (7, "y")]);
+        // Blanks that are painted themselves stay.
+        let p = parsed(b"\x1b[7ma  \x1b[27m   ");
+        let painted = &super::lines(p.screen())[0];
+        assert_eq!((painted.len(), painted[0].text.as_str()), (1, "a  "));
+    }
+
+    #[test]
     fn a_wide_glyph_is_a_run_of_its_own() {
         let p = parsed("a日b".as_bytes());
         let runs = &lines(p.screen())[0];
@@ -164,10 +196,11 @@ mod tests {
     #[test]
     fn the_modes_of_the_program_come_with_the_screen() {
         let p = parsed(b"\x1b[?1h\x1b[?2004h\x1b[?1000h\x1b[?1006h");
-        let s = screen("t", p.screen(), std::path::Path::new("/tmp"), "x");
+        let s = screen("t", p.screen(), std::path::Path::new("/tmp"), 7);
         assert!(s.app_cursor && s.bracketed_paste && s.mouse_sgr);
         assert_eq!(s.mouse, MouseMode::PressRelease);
         assert_eq!(s.size, (3, 20));
         assert_eq!(s.cursor, Some((0, 0)));
+        assert_eq!((s.top, s.wrapped.len()), (Some(7), 3));
     }
 }

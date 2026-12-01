@@ -1,6 +1,16 @@
 # Terminal — an Ardoise Editor plugin
 
-Shells in tabs under the editor of [Ardoise Editor](https://github.com/ardoise-editor/ardoise): your `$SHELL` in a pseudo-terminal (xterm-256color, true color, the mouse for vim or htop), its history with search, and `file:line` opened with Cmd/Ctrl+click. Copy and paste with Ctrl+Shift+C / V (Cmd+C / V on macOS). **Open in Terminal** in the menu of a folder starts one there.
+Shells in tabs under the editor of [Ardoise Editor](https://github.com/ardoise-editor/ardoise): your `$SHELL` in a pseudo-terminal (xterm-256color, true color, the mouse for vim or htop).
+
+- **Tabs** are named after their folder or the program that runs, and can be renamed. A new terminal starts in the folder of the one in front. A dot marks a tab where something was printed out of view, and the end of a long command there is told.
+- Closing a terminal where a program runs asks first. A shell that ends with an error stays, to be read.
+- **Selection:** drag (past the edge to go on into the history), double click for a word, triple click for a line, Select all. On Linux a selection is pasted with the middle button. Wrapped lines are copied as one.
+- **Search** in the whole history, with case, whole word and regular expression: Enter goes up, Shift+Enter down, Escape closes (from the field or from the terminal: a second Escape then reaches the program).
+- **Links:** web addresses and `file:line` are underlined under the pointer and opened with Ctrl+click (Cmd on macOS).
+- **Right click:** Copy, Paste, Select all, Copy all output, Find, Clear, New, Rename, Previous, Next, Close.
+- **Shortcuts**, with Ctrl+Shift (Cmd on macOS): C and V copy and paste, A selects all, F finds, K clears, T opens a terminal, W closes it. Ctrl+PageUp / PageDown change of terminal, Shift+PageUp / PageDown go through the history, Ctrl+Insert and Shift+Insert copy and paste.
+- **From the editor:** *Send to Terminal* puts the selected text on the command line.
+- **Settings** (Preferences › Plugins): shell, font, size of the text, lines of history, notification, and a button to go back to the defaults.
 
 ## Build
 
