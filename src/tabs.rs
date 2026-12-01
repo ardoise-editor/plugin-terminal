@@ -677,14 +677,27 @@ mod tests {
         // It is only the text: nothing ran, and nothing was entered.
         std::thread::sleep(Duration::from_millis(300));
         assert!(!text(&session).contains("sent-5"), "{}", text(&session));
-        // Without the mode, the lines are entered as typed.
-        session.write(b"\x04printf '\\033[?2004l'; cat -v\n");
-        assert!(wait_until(|| !session
+    }
+
+    #[test]
+    fn text_sent_from_the_editor_is_typed_where_pastes_are_not_taken_as_such() {
+        let mut s = three();
+        let session = s.tabs[2].session.clone();
+        // (`exec`: a shell would turn the mode on again at its next prompt.)
+        session.write(b"printf '\\033[?2004l'; exec cat -v\n");
+        assert!(wait_for(&session, "2004l"));
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!session
             .with_parser(|p| p.screen().bracketed_paste())
-            .unwrap()));
+            .unwrap());
         s.send_text("one\ntwo");
-        assert!(wait_for(&session, "one^M"), "{}", text(&session));
-        assert!(!text(&session).contains("^[[200~one"));
+        // Shown as typed, then given back by `cat` once the line is entered.
+        assert!(
+            wait_until(|| text(&session).matches("one").count() >= 2),
+            "{}",
+            text(&session)
+        );
+        assert!(!text(&session).contains("^[[200~"), "{}", text(&session));
     }
 
     #[test]
