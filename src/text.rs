@@ -1,45 +1,127 @@
 //! The texts of the plugin, in English and French.
 
+const TEXTS: [(&str, &str, &str); 34] = [
+    ("close", "Close", "Fermer"),
+    ("new", "New terminal", "Nouveau terminal"),
+    ("find", "Find", "Chercher"),
+    (
+        "find_hint",
+        "Find in the terminal",
+        "Chercher dans le terminal",
+    ),
+    (
+        "none",
+        "No terminal: + opens one",
+        "Aucun terminal : + en ouvre un",
+    ),
+    (
+        "failed",
+        "The terminal could not start",
+        "Le terminal n'a pas pu démarrer",
+    ),
+    ("not_found", "No result", "Aucun résultat"),
+    ("invalid", "Invalid expression", "Expression non valide"),
+    ("word_short", "Word", "Mot"),
+    ("select_all", "Select all", "Tout sélectionner"),
+    ("copy_all", "Copy all output", "Copier toute la sortie"),
+    ("clear", "Clear", "Effacer"),
+    ("close_terminal", "Close the terminal", "Fermer le terminal"),
+    ("rename", "Rename", "Renommer"),
+    (
+        "name_hint",
+        "Name of the terminal (empty: automatic)",
+        "Nom du terminal (vide : automatique)",
+    ),
+    ("prev_tab", "Previous terminal", "Terminal précédent"),
+    ("next_tab", "Next terminal", "Terminal suivant"),
+    (
+        "still_running",
+        "is still running. Close the terminal?",
+        "tourne encore. Fermer le terminal ?",
+    ),
+    ("close_anyway", "Close anyway", "Fermer quand même"),
+    ("keep", "Keep it", "Le garder"),
+    ("ended", "ended", "terminé"),
+    ("shell_ended", "The shell ended", "Le shell s’est terminé"),
+    ("finished", "Command finished", "Commande terminée"),
+    (
+        "not_saved",
+        "The settings could not be saved",
+        "Les réglages n’ont pas pu être enregistrés",
+    ),
+    ("set_shell", "Shell", "Shell"),
+    (
+        "set_shell_hint",
+        "The program new terminals start. Empty: yours.",
+        "Le programme lancé par les nouveaux terminaux. Vide : le vôtre.",
+    ),
+    ("set_font", "Font", "Police"),
+    (
+        "set_font_hint",
+        "An installed fixed-width font. Default: the editor's.",
+        "Une police à chasse fixe installée. Par défaut : celle de l’éditeur.",
+    ),
+    ("set_size", "Text size", "Taille du texte"),
+    ("size_default", "Default", "Par défaut"),
+    ("set_history", "Lines of history", "Lignes d’historique"),
+    (
+        "set_history_hint",
+        "For new terminals.",
+        "Pour les nouveaux terminaux.",
+    ),
+    (
+        "reset",
+        "Reset to defaults",
+        "Rétablir les réglages d’origine",
+    ),
+    (
+        "set_notify",
+        "Say when a long command ends out of view",
+        "Signaler la fin d’une longue commande hors de vue",
+    ),
+];
+
 pub fn t(french: bool, key: &str) -> &'static str {
-    let (en, fr) = match key {
-        "local" => ("Local", "Local"),
-        "close" => ("Close", "Fermer"),
-        "new" => ("New terminal", "Nouveau terminal"),
-        "find" => ("Find", "Chercher"),
-        "find_hint" => ("Find in the terminal", "Chercher dans le terminal"),
-        "none" => ("No terminal: + opens one", "Aucun terminal : + en ouvre un"),
-        "failed" => (
-            "The terminal could not start",
-            "Le terminal n'a pas pu démarrer",
-        ),
-        "not_found" => ("Not found", "Introuvable"),
-        _ => ("", ""),
-    };
-    if french {
-        fr
-    } else {
-        en
-    }
+    TEXTS
+        .iter()
+        .find(|(k, ..)| *k == key)
+        .map_or("", |(_, en, fr)| if french { fr } else { en })
 }
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    /// Every key asked for by the plugin has its two texts.
     #[test]
     fn every_text_exists_in_both_languages() {
+        for (key, en, fr) in TEXTS {
+            assert!(!en.is_empty() && !fr.is_empty(), "{key}");
+        }
+        let sources = [
+            include_str!("main.rs"),
+            include_str!("view.rs"),
+            include_str!("tabs.rs"),
+        ];
+        let asked =
+            regex::Regex::new(r#"(?:\bt\(\s*[\w.]+,\s*|\blabel\(|\bhint\()"(\w+)""#).unwrap();
+        for source in sources {
+            for found in asked.captures_iter(source) {
+                assert!(!t(false, &found[1]).is_empty(), "{}", &found[1]);
+            }
+        }
         for key in [
-            "local",
-            "close",
-            "new",
+            "select_all",
+            "copy_all",
             "find",
-            "find_hint",
-            "none",
-            "failed",
-            "not_found",
+            "clear",
+            "new",
+            "rename",
+            "prev_tab",
+            "next_tab",
+            "close_terminal",
         ] {
-            assert!(
-                !super::t(false, key).is_empty() && !super::t(true, key).is_empty(),
-                "{key}"
-            );
+            assert!(!t(true, key).is_empty(), "{key}");
         }
     }
 }

@@ -1,7 +1,7 @@
 {
   "id": "ardoise.terminal",
   "name": { "en": "Terminal", "fr": "Terminal" },
-  "version": "1.1.1",
+  "version": "1.2.0",
   "api": 1,
   "description": {
     "en": "Shells in tabs under the editor, with their history, search, and paths a click away",
@@ -19,7 +19,8 @@
       { "id": "terminal.here", "title": { "en": "Open in Terminal", "fr": "Ouvrir dans le terminal" }, "menus": ["folder", "file"] }
     ],
     "panels": [
-      { "id": "terminal", "title": { "en": "Terminal", "fr": "Terminal" }, "icon": "", "location": "bottom" }
+      { "id": "terminal", "title": { "en": "Terminal", "fr": "Terminal" }, "icon": "", "location": "bottom" },
+      { "id": "settings", "title": { "en": "Terminal", "fr": "Terminal" }, "location": "settings" }
     ]
   }
 }

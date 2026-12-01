@@ -2,157 +2,43 @@
 //! panel under the editor, one tab each. The editor draws their screens and
 //! sends back what is typed; the plugin runs them and keeps their history.
 
+mod buffer;
+mod process;
 mod session;
+mod settings;
 mod snapshot;
+mod tabs;
 mod text;
+mod view;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ardoise_plugin::protocol::{Context, InitializeParams, Settings, UiEvent};
-use ardoise_plugin::ui::*;
+use ardoise_plugin::ui::ScreenInput;
 use ardoise_plugin::{run, Host, Plugin};
 
-use session::Session;
+use settings::Settings as Own;
+use tabs::{home, Terminals};
 use text::t;
 
 const PANEL: &str = "terminal";
+/// The panel of its settings, in Preferences › Plugins.
+const SETTINGS: &str = "settings";
 /// The screen is drawn again at most this often while a shell prints.
 const FRAME: Duration = Duration::from_millis(33);
-
-struct Tab {
-    title: String,
-    session: Arc<Session>,
-}
-
-#[derive(Default)]
-struct Terminals {
-    tabs: Vec<Tab>,
-    active: usize,
-    started: usize,
-    /// What the search bar looks for (none: no bar).
-    search: Option<String>,
-    french: bool,
-    /// The panel is open: its screen is drawn as the shells print.
-    shown: bool,
-}
-
-impl Terminals {
-    fn add(&mut self, dir: &Path) -> Result<(), String> {
-        let session = Session::spawn_shell(dir, 24, 80)?;
-        self.started += 1;
-        let local = t(self.french, "local");
-        let title = if self.started == 1 {
-            local.to_string()
-        } else {
-            format!("{local} ({})", self.started)
-        };
-        self.tabs.push(Tab { title, session });
-        self.active = self.tabs.len() - 1;
-        Ok(())
-    }
-
-    fn close(&mut self, index: usize) {
-        if index < self.tabs.len() {
-            self.tabs.remove(index);
-        }
-        self.fit();
-    }
-
-    /// Drops the terminals whose shell ended; true if there were any.
-    fn prune_ended(&mut self) -> bool {
-        let before = self.tabs.len();
-        self.tabs.retain(|tab| tab.session.is_alive());
-        self.fit();
-        self.tabs.len() != before
-    }
-
-    fn fit(&mut self) {
-        if self.active >= self.tabs.len() {
-            self.active = self.tabs.len().saturating_sub(1);
-        }
-    }
-
-    fn active(&self) -> Option<&Arc<Session>> {
-        self.tabs.get(self.active).map(|t| &t.session)
-    }
-
-    fn view(&self) -> Node {
-        let f = self.french;
-        // Each terminal is a tab with its own cross; the new one is a picto,
-        // and the search is a picto at the right of the panel.
-        let mut bar: Vec<Node> = Vec::new();
-        for (i, tab) in self.tabs.iter().enumerate() {
-            bar.push(button(tab.title.clone(), format!("tab:{i}")).button_style(
-                if i == self.active {
-                    ButtonStyle::Outline
-                } else {
-                    ButtonStyle::Ghost
-                },
-            ));
-            bar.push(
-                button(t(f, "close"), format!("close:{i}"))
-                    .button_style(ButtonStyle::Ghost)
-                    .icon("x"),
-            );
-        }
-        bar.push(
-            button(t(f, "new"), "new")
-                .button_style(ButtonStyle::Ghost)
-                .icon("plus"),
-        );
-        bar.push(fill());
-        bar.push(
-            button(t(f, "find"), "search")
-                .button_style(if self.search.is_some() {
-                    ButtonStyle::Outline
-                } else {
-                    ButtonStyle::Ghost
-                })
-                .icon("search")
-                .enabled(!self.tabs.is_empty()),
-        );
-        let mut body = vec![row(bar).spacing(4.0)];
-        if let Some(query) = &self.search {
-            body.push(
-                row([
-                    input("query", query, t(f, "find_hint")).on_submit("older"),
-                    button("↑", "older").button_style(ButtonStyle::Ghost),
-                    button("↓", "newer").button_style(ButtonStyle::Ghost),
-                ])
-                .spacing(4.0),
-            );
-        }
-        match self.active() {
-            Some(session) => {
-                let highlight = self.search.clone().unwrap_or_default();
-                let dir = session.start_dir();
-                if let Some(screen) =
-                    session.with_screen(|s| snapshot::screen("screen", s, &dir, &highlight))
-                {
-                    body.push(Node::Screen(Box::new(screen)));
-                }
-            }
-            None => body.push(text(t(f, "none")).style(TextStyle::Muted)),
-        }
-        column(body).spacing(4.0)
-    }
-}
+/// How often the folders, the programs and the ends are looked at.
+const POLL: Duration = Duration::from_millis(500);
 
 struct Terminal {
     shared: Arc<Mutex<Terminals>>,
-    /// Where a new shell starts: the folder of the file in front, else the
-    /// first project, else the home folder.
+    /// Where a new shell starts without a terminal in front: the folder of
+    /// the file in front, else the first project, else the home folder.
     active_file: Option<PathBuf>,
     workspace: Vec<PathBuf>,
-}
-
-fn home() -> PathBuf {
-    std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/"))
+    data_dir: PathBuf,
 }
 
 impl Terminal {
@@ -180,31 +66,151 @@ impl Terminal {
         }
     }
 
-    fn draw(&self, host: &Host) {
-        let s = self.shared();
-        host.render(PANEL, s.view());
+    /// A new terminal where the one in front is.
+    fn new_beside(&self, host: &Host) {
+        let dir = self.shared().dir_for_new(self.start_dir());
+        self.new_tab(host, &dir);
     }
+
+    fn draw(&self, host: &Host) {
+        let mut s = self.shared();
+        for notice in s.poll(Instant::now()).1 {
+            host.notify(notice);
+        }
+        host.render(PANEL, view::panel(&mut s));
+    }
+
+    fn draw_settings(&self, host: &Host) {
+        let s = self.shared();
+        host.render(SETTINGS, view::settings(&s.settings, s.french));
+    }
+
+    fn setting(&mut self, host: &Host, event: &UiEvent) {
+        let mut s = self.shared();
+        let french = s.french;
+        if !apply_setting(&mut s.settings, event, french) {
+            return;
+        }
+        if let Err(e) = s.settings.save(&self.data_dir) {
+            host.error(format!("{}: {e}", t(s.french, "not_saved")));
+        }
+        if s.shown {
+            host.render(PANEL, view::panel(&mut s));
+        }
+        // Every change is drawn back, what is typed too: the editor knows
+        // it for its own, and a reset then empties the field.
+        drop(s);
+        self.draw_settings(host);
+    }
+
+    /// What was done on a screen: typed, selected, scrolled, resized.
+    fn screen_input(&self, id: u64, input: ScreenInput) {
+        let mut s = self.shared();
+        match input {
+            ScreenInput::Resize { rows, cols } => s.resize(id, rows, cols),
+            ScreenInput::Select { from, to } => s.select(id, from, to),
+            ScreenInput::Input { bytes } => {
+                // Escape alone closes what is open over the screen first;
+                // the next one is the program's.
+                if bytes == [0x1b] && s.dismiss() {
+                    return;
+                }
+                if let Some(tab) = s.by_id(id) {
+                    tab.selection = None;
+                    tab.session.write(&bytes);
+                }
+            }
+            ScreenInput::Scroll { lines } => {
+                if let Some(tab) = s.by_id(id) {
+                    tab.session.scroll(lines);
+                }
+            }
+            ScreenInput::Deselect => {
+                if let Some(tab) = s.by_id(id) {
+                    tab.selection = None;
+                }
+            }
+        }
+    }
+}
+
+/// Applies what was done on the settings page; `false` if it was not one
+/// of its controls.
+fn apply_setting(settings: &mut Own, event: &UiEvent, french: bool) -> bool {
+    match event.action.as_str() {
+        "reset" => *settings = Own::default(),
+        "shell" => settings.shell = event.text().unwrap_or_default().to_string(),
+        "font" => {
+            let Some(picked) = event.text() else {
+                return false;
+            };
+            // "Default": the editor's.
+            settings.font = if picked == t(french, "size_default") {
+                String::new()
+            } else {
+                picked.to_string()
+            };
+        }
+        "notify" => settings.notify = event.checked().unwrap_or(settings.notify),
+        "font_size" => {
+            let Some(picked) = event.text() else {
+                return false;
+            };
+            settings.font_size = if picked == t(french, "size_default") {
+                0
+            } else {
+                picked.parse().unwrap_or(settings.font_size)
+            };
+        }
+        "history" => {
+            let Some(picked) = event.text().and_then(|p| p.parse().ok()) else {
+                return false;
+            };
+            settings.history = picked;
+        }
+        _ => return false,
+    }
+    true
 }
 
 impl Plugin for Terminal {
     fn initialize(&mut self, host: &Host, params: &InitializeParams) {
         self.workspace = params.workspace.clone();
-        self.shared().french = params.settings.locale.starts_with("fr");
+        self.data_dir = params.data_dir.clone();
+        {
+            let mut s = self.shared();
+            s.french = params.settings.locale.starts_with("fr");
+            s.settings = Own::load(&params.data_dir);
+        }
         // The screen follows what the shells print, a frame at a time.
         let (shared, host) = (self.shared.clone(), host.clone());
         std::thread::spawn(move || {
             let mut seen = session::OUTPUT.load(Ordering::Relaxed);
+            let mut polled = Instant::now();
             loop {
                 std::thread::sleep(FRAME);
                 let now = session::OUTPUT.load(Ordering::Relaxed);
-                if now == seen {
+                let printed = now != seen;
+                let due = polled.elapsed() >= POLL;
+                let mut s = shared.lock().unwrap_or_else(|e| e.into_inner());
+                // A search left behind by what was printed catches up.
+                let behind = s.search.as_ref().is_some_and(|search| search.stale);
+                if !printed && !due && !behind {
                     continue;
                 }
                 seen = now;
-                let mut s = shared.lock().unwrap_or_else(|e| e.into_inner());
-                s.prune_ended();
-                if s.shown {
-                    host.render(PANEL, s.view());
+                let mut changed = printed || behind;
+                // The end of a shell is looked at as soon as it prints.
+                if due || printed && s.tabs.iter().any(|tab| !tab.session.is_alive()) {
+                    polled = Instant::now();
+                    let (polled_changed, notices) = s.poll(polled);
+                    changed |= polled_changed;
+                    for notice in notices {
+                        host.notify(notice);
+                    }
+                }
+                if changed && s.shown {
+                    host.render(PANEL, view::panel(&mut s));
                 }
             }
         });
@@ -218,8 +224,9 @@ impl Plugin for Terminal {
             "terminal.toggle" | "terminal.new" => {
                 let empty = self.shared().tabs.is_empty();
                 if empty || command == "terminal.new" {
-                    let dir = self.start_dir();
-                    self.new_tab(host, &dir);
+                    self.new_beside(host);
+                } else {
+                    self.shared().grab += 1;
                 }
                 host.show_panel(PANEL);
                 self.draw(host);
@@ -239,12 +246,20 @@ impl Plugin for Terminal {
     }
 
     fn panel_opened(&mut self, host: &Host, panel: &str) {
+        if panel == SETTINGS {
+            self.draw_settings(host);
+            return;
+        }
         if panel != PANEL {
             return;
         }
         let empty = {
             let mut s = self.shared();
             s.shown = true;
+            s.grab += 1;
+            if let Some(tab) = s.current_mut() {
+                tab.activity = false;
+            }
             s.tabs.is_empty()
         };
         if empty {
@@ -261,71 +276,137 @@ impl Plugin for Terminal {
     }
 
     fn ui_event(&mut self, host: &Host, event: &UiEvent) {
-        if event.action == "screen" {
-            let s = self.shared();
-            let (Some(session), Some(input)) = (s.active(), ScreenInput::from_event(event)) else {
+        if event.panel == SETTINGS {
+            self.setting(host, event);
+            return;
+        }
+        if let Some(id) = event.action.strip_prefix("screen:") {
+            let (Ok(id), Some(input)) = (id.parse(), ScreenInput::from_event(event)) else {
                 return;
             };
-            match input {
-                ScreenInput::Input { bytes } => session.write(&bytes),
-                ScreenInput::Resize { rows, cols } => session.resize(rows, cols),
-                ScreenInput::Scroll { lines } => session.scroll(lines),
-            }
-            // What changes the screen by itself shows at the next frame.
+            self.screen_input(id, input);
+            // What changes the screen by itself (or what closed over it)
+            // shows at the next frame.
             session::OUTPUT.fetch_add(1, Ordering::Relaxed);
             return;
         }
+        let typed = event.text().unwrap_or_default().to_string();
         match event.action.as_str() {
-            "new" => {
-                let dir = self.start_dir();
-                self.new_tab(host, &dir);
+            "new" => self.new_beside(host),
+            // Text selected in the editor.
+            "send_text" => {
+                if self.shared().tabs.is_empty() {
+                    self.new_beside(host);
+                }
+                let mut s = self.shared();
+                s.send_text(&typed);
+                s.grab += 1;
             }
             "search" => {
                 let mut s = self.shared();
-                s.search = if s.search.is_some() {
-                    None
+                if s.search.is_some() {
+                    s.close_search();
                 } else {
-                    Some(String::new())
-                };
-                if let Some(session) = s.active() {
-                    session.forget_found();
+                    s.open_search();
                 }
             }
+            "find" => self.shared().open_search(),
+            "close_search" => self.shared().close_search(),
             "query" => {
                 let mut s = self.shared();
-                s.search = Some(event.text().unwrap_or_default().to_string());
-                if let Some(session) = s.active() {
-                    session.forget_found();
+                if let Some(search) = &mut s.search {
+                    search.query = typed;
+                    search.current = None;
+                }
+                // The newest place is shown as the text is typed.
+                s.find(true);
+            }
+            "older" | "newer" => self.shared().find(event.action == "older"),
+            option @ ("opt:case" | "opt:word" | "opt:regex") => {
+                let mut s = self.shared();
+                if let Some(search) = &mut s.search {
+                    let options = &mut search.options;
+                    let flag = match option {
+                        "opt:case" => &mut options.case,
+                        "opt:word" => &mut options.word,
+                        _ => &mut options.regex,
+                    };
+                    *flag = !*flag;
+                    search.current = None;
+                }
+                s.find(true);
+            }
+            "copy_all" => {
+                let text = self.shared().all_text();
+                if let Some(text) = text {
+                    host.copy(text);
                 }
             }
-            "older" | "newer" => {
-                let s = self.shared();
-                let query = s.search.clone().unwrap_or_default();
-                if let Some(session) = s.active() {
-                    if !session.find(&query, event.action == "older") {
-                        host.notify(t(s.french, "not_found"));
+            "select_all" => self.shared().select_all(),
+            "clear" => {
+                let mut s = self.shared();
+                if let Some(tab) = s.current_mut() {
+                    tab.selection = None;
+                    tab.session.clear();
+                }
+            }
+            "rename" => {
+                let mut s = self.shared();
+                s.renaming = s.current().map(|tab| (tab.id, tab.title.clone()));
+            }
+            "name_field" => {
+                let mut s = self.shared();
+                if let Some((_, name)) = &mut s.renaming {
+                    *name = typed;
+                }
+                // The field keeps what is typed in it: nothing to redraw.
+                return;
+            }
+            "rename_done" => {
+                let mut s = self.shared();
+                if let Some((id, name)) = s.renaming.take() {
+                    if let Some(tab) = s.by_id(id) {
+                        // An empty name goes back to the automatic one.
+                        tab.name = Some(name.trim().to_string()).filter(|n| !n.is_empty());
                     }
                 }
+                s.grab += 1;
             }
-            action if action.starts_with("close:") => {
-                let Some(i) = action
-                    .strip_prefix("close:")
-                    .and_then(|i| i.parse::<usize>().ok())
-                else {
-                    return;
-                };
-                self.shared().close(i);
+            "rename_cancel" => {
+                let mut s = self.shared();
+                s.renaming = None;
+                s.grab += 1;
+            }
+            "prev_tab" | "next_tab" => self.shared().step(event.action == "next_tab"),
+            "close_active" => {
+                let mut s = self.shared();
+                let active = s.active;
+                s.ask_close(active);
+            }
+            "force_close" => {
+                let mut s = self.shared();
+                if let Some(index) = s.closing.and_then(|id| s.index_of(id)) {
+                    s.close(index);
+                }
+                s.grab += 1;
+            }
+            "keep" => {
+                let mut s = self.shared();
+                s.closing = None;
+                s.grab += 1;
             }
             action => {
-                let Some(i) = action
-                    .strip_prefix("tab:")
-                    .and_then(|i| i.parse::<usize>().ok())
-                else {
+                let Some((verb, index)) = action.split_once(':') else {
+                    return;
+                };
+                let Ok(index) = index.parse::<usize>() else {
                     return;
                 };
                 let mut s = self.shared();
-                if i < s.tabs.len() {
-                    s.active = i;
+                match verb {
+                    "tab" => s.activate(index),
+                    "close" => s.ask_close(index),
+                    _ => return,
                 }
             }
         }
@@ -354,33 +435,93 @@ fn main() -> std::io::Result<()> {
         shared: Arc::default(),
         active_file: None,
         workspace: Vec::new(),
+        data_dir: PathBuf::new(),
     })
 }
 
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use crate::session::tests::{bash, text, wait_for};
 
     #[test]
-    fn a_tab_holds_a_shell_and_its_screen_shows_in_the_panel() {
-        let mut s = Terminals::default();
-        let dir = tempfile::tempdir().unwrap();
-        s.add(dir.path()).unwrap();
-        s.add(dir.path()).unwrap();
-        assert_eq!(s.tabs[1].title, "Local (2)");
-        assert_eq!(s.active, 1);
-        let page = serde_json::to_value(s.view()).unwrap();
-        let text = page.to_string();
-        assert!(text.contains("\"type\":\"screen\"") && text.contains("tab:1"));
-        // A cross on each tab, no Close button, the search as a picto at the right.
-        assert!(text.contains("close:0") && text.contains("close:1"));
-        assert!(!text.contains("\"action\":\"close\""));
-        assert!(text.contains("\"icon\":\"search\""));
-        s.close(1);
-        assert_eq!((s.tabs.len(), s.active), (1, 0));
-        s.close(0);
-        assert!(serde_json::to_string(&s.view())
-            .unwrap()
-            .contains("No terminal"));
+    fn the_font_is_picked_in_a_list_and_default_is_the_editors() {
+        let mut settings = Own::default();
+        let pick = |settings: &mut Own, value: &str, french| {
+            apply_setting(
+                settings,
+                &UiEvent {
+                    panel: SETTINGS.into(),
+                    action: "font".into(),
+                    value: Some(value.into()),
+                },
+                french,
+            )
+        };
+        assert!(pick(&mut settings, "Fira Code", true));
+        assert_eq!(settings.font(), Some("Fira Code".into()));
+        assert!(pick(&mut settings, "Par défaut", true));
+        assert_eq!(settings.font(), None);
+        let page = serde_json::to_string(&view::settings(&settings, true)).unwrap();
+        assert!(page.contains("\"monospace_fonts\":true") && page.contains("Par défaut"));
+    }
+
+    #[test]
+    fn the_settings_go_back_to_what_they_were_at_first() {
+        let mut settings = Own {
+            shell: "/bin/zsh".into(),
+            font: "Fira Code".into(),
+            font_size: 18,
+            history: 50_000,
+            notify: false,
+        };
+        let enabled = |settings: &Own| {
+            let page = serde_json::to_value(view::settings(settings, false)).unwrap();
+            let button = page["children"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|node| node["action"] == "reset")
+                .expect("the button")
+                .clone();
+            button["enabled"].as_bool().unwrap_or(true)
+        };
+        assert!(enabled(&settings));
+        let reset = UiEvent {
+            panel: SETTINGS.into(),
+            action: "reset".into(),
+            value: None,
+        };
+        assert!(apply_setting(&mut settings, &reset, false));
+        assert_eq!(settings, Own::default());
+        assert!(!enabled(&settings), "nothing left to reset");
+    }
+
+    /// What the screen sends for Escape: it closes the search and doesn't
+    /// reach the shell; with nothing open, it does.
+    #[test]
+    fn escape_in_the_terminal_closes_the_search_before_reaching_the_shell() {
+        let terminal = Terminal {
+            shared: Arc::default(),
+            active_file: None,
+            workspace: Vec::new(),
+            data_dir: PathBuf::new(),
+        };
+        let session = bash(6, 60);
+        terminal.shared().push(session.clone());
+        terminal.shared().open_search();
+        session.write(b"cat -v\n");
+        assert!(wait_for(&session, "cat -v"));
+        let escape = || ScreenInput::Input { bytes: vec![0x1b] };
+        let enter = || ScreenInput::Input { bytes: vec![b'\r'] };
+        terminal.screen_input(1, escape());
+        assert!(terminal.shared().search.is_none());
+        terminal.screen_input(1, enter());
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!text(&session).contains("^["), "{}", text(&session));
+        terminal.screen_input(1, escape());
+        terminal.screen_input(1, enter());
+        assert!(wait_for(&session, "^["), "{}", text(&session));
+        session.write(b"\x03");
     }
 }
