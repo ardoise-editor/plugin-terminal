@@ -216,8 +216,6 @@ pub fn settings(s: &Settings, french: bool) -> Node {
         ),
         hint("set_history_hint"),
         checkbox("notify", t(f, "set_notify"), s.notify),
-        separator(),
-        button(t(f, "reset"), "reset").enabled(*s != Settings::default()),
     ])
     .spacing(8.0)
 }

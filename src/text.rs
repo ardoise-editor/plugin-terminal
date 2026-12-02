@@ -1,6 +1,6 @@
 //! The texts of the plugin, in English and French.
 
-const TEXTS: [(&str, &str, &str); 34] = [
+const TEXTS: [(&str, &str, &str); 33] = [
     ("close", "Close", "Fermer"),
     ("new", "New terminal", "Nouveau terminal"),
     ("find", "Find", "Chercher"),
@@ -68,11 +68,6 @@ const TEXTS: [(&str, &str, &str); 34] = [
         "set_history_hint",
         "For new terminals.",
         "Pour les nouveaux terminaux.",
-    ),
-    (
-        "reset",
-        "Reset to defaults",
-        "Rétablir les réglages d’origine",
     ),
     (
         "set_notify",
