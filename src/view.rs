@@ -200,7 +200,7 @@ pub fn settings(s: &Settings, french: bool) -> Node {
     let default_size = t(f, "size_default").to_string();
     let sizes = std::iter::once(default_size.clone()).chain(SIZES.iter().map(u16::to_string));
     let size = s.font_size().map_or(default_size, |size| size.to_string());
-    column([
+    card([
         label("set_shell", Some("set_shell_hint")),
         input("shell", &s.shell, "$SHELL"),
         label("set_font", Some("set_font_hint")),
@@ -220,7 +220,7 @@ pub fn settings(s: &Settings, french: bool) -> Node {
         ),
         checkbox("notify", t(f, "set_notify"), s.notify),
     ])
-    .spacing(8.0)
+    .spacing(10.0)
 }
 
 #[cfg(all(test, unix))]
