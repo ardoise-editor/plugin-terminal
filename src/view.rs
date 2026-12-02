@@ -189,32 +189,35 @@ pub fn panel(s: &mut Terminals) -> Node {
 
 pub fn settings(s: &Settings, french: bool) -> Node {
     let f = french;
-    let label = |key: &str| text(t(f, key)).style(TextStyle::Bold);
-    let hint = |key: &str| text(t(f, key)).style(TextStyle::Muted);
+    // A title with its “?”: the bubble says what the hint under it used to.
+    let label = |key: &str, hint: Option<&str>| {
+        let title = text(t(f, key)).style(TextStyle::Bold);
+        match hint {
+            Some(hint) => row([title, help(t(f, key), t(f, hint))]).spacing(8.0),
+            None => row([title]),
+        }
+    };
     let default_size = t(f, "size_default").to_string();
     let sizes = std::iter::once(default_size.clone()).chain(SIZES.iter().map(u16::to_string));
     let size = s.font_size().map_or(default_size, |size| size.to_string());
     column([
-        label("set_shell"),
+        label("set_shell", Some("set_shell_hint")),
         input("shell", &s.shell, "$SHELL"),
-        hint("set_shell_hint"),
-        label("set_font"),
+        label("set_font", Some("set_font_hint")),
         select(
             "font",
             [t(f, "size_default").to_string()],
             Some(s.font().unwrap_or_else(|| t(f, "size_default").to_string())),
         )
         .with_monospace_fonts(),
-        hint("set_font_hint"),
-        label("set_size"),
+        label("set_size", None),
         select("font_size", sizes, Some(size)),
-        label("set_history"),
+        label("set_history", Some("set_history_hint")),
         select(
             "history",
             HISTORIES.iter().map(usize::to_string),
             Some(s.history.to_string()),
         ),
-        hint("set_history_hint"),
         checkbox("notify", t(f, "set_notify"), s.notify),
     ])
     .spacing(8.0)
