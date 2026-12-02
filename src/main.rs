@@ -39,6 +39,12 @@ struct Terminal {
     active_file: Option<PathBuf>,
     workspace: Vec<PathBuf>,
     data_dir: PathBuf,
+    /// What the settings panel shows and changes. With an editor that keeps
+    /// the changes waiting it replaces what the terminals follow on Apply
+    /// only.
+    draft: Own,
+    /// The editor keeps the changes waiting for Apply.
+    waits: bool,
 }
 
 impl Terminal {
@@ -82,24 +88,49 @@ impl Terminal {
 
     fn draw_settings(&self, host: &Host) {
         let s = self.shared();
-        host.render(SETTINGS, view::settings(&s.settings, s.french));
+        host.render(SETTINGS, view::settings(&self.draft, s.french));
     }
 
-    fn setting(&mut self, host: &Host, event: &UiEvent) {
+    /// How many settings are changed and not kept.
+    fn pending(&self) -> usize {
+        let kept = &self.shared().settings;
+        let d = &self.draft;
+        [
+            kept.shell != d.shell,
+            kept.font != d.font,
+            kept.font_size != d.font_size,
+            kept.history != d.history,
+            kept.notify != d.notify,
+        ]
+        .into_iter()
+        .filter(|changed| *changed)
+        .count()
+    }
+
+    /// The terminals follow the draft: it is kept in the data folder.
+    fn keep(&self, host: &Host) {
         let mut s = self.shared();
-        let french = s.french;
-        if !apply_setting(&mut s.settings, event, french) {
-            return;
-        }
+        s.settings = self.draft.clone();
         if let Err(e) = s.settings.save(&self.data_dir) {
             host.error(format!("{}: {e}", t(s.french, "not_saved")));
         }
         if s.shown {
             host.render(PANEL, view::panel(&mut s));
         }
+    }
+
+    fn setting(&mut self, host: &Host, event: &UiEvent) {
+        let french = self.shared().french;
+        if !apply_setting(&mut self.draft, event, french) {
+            return;
+        }
+        if self.waits {
+            host.settings_pending(SETTINGS, self.pending());
+        } else {
+            self.keep(host);
+        }
         // Every change is drawn back, what is typed too: the editor knows
-        // it for its own, and a reset then empties the field.
-        drop(s);
+        // it for its own.
         self.draw_settings(host);
     }
 
@@ -138,7 +169,6 @@ impl Terminal {
 /// of its controls.
 fn apply_setting(settings: &mut Own, event: &UiEvent, french: bool) -> bool {
     match event.action.as_str() {
-        "reset" => *settings = Own::default(),
         "shell" => settings.shell = event.text().unwrap_or_default().to_string(),
         "font" => {
             let Some(picked) = event.text() else {
@@ -177,11 +207,13 @@ impl Plugin for Terminal {
     fn initialize(&mut self, host: &Host, params: &InitializeParams) {
         self.workspace = params.workspace.clone();
         self.data_dir = params.data_dir.clone();
-        {
+        let kept = {
             let mut s = self.shared();
             s.french = params.settings.locale.starts_with("fr");
             s.settings = Own::load(&params.data_dir);
-        }
+            s.settings.clone()
+        };
+        self.draft = kept;
         // The screen follows what the shells print, a frame at a time.
         let (shared, host) = (self.shared.clone(), host.clone());
         std::thread::spawn(move || {
@@ -419,6 +451,40 @@ impl Plugin for Terminal {
         }
     }
 
+    fn settings_mode(&mut self, host: &Host, draft: bool) {
+        self.waits = draft;
+        if draft {
+            host.settings_pending(SETTINGS, self.pending());
+        }
+    }
+
+    fn settings_apply(&mut self, host: &Host, panel: &str) {
+        if panel != SETTINGS {
+            return;
+        }
+        self.keep(host);
+        host.settings_pending(SETTINGS, 0);
+    }
+
+    fn settings_cancel(&mut self, host: &Host, panel: &str) {
+        if panel != SETTINGS {
+            return;
+        }
+        let kept = self.shared().settings.clone();
+        self.draft = kept;
+        host.settings_pending(SETTINGS, 0);
+        self.draw_settings(host);
+    }
+
+    fn settings_reset(&mut self, host: &Host, panel: &str) {
+        if panel != SETTINGS {
+            return;
+        }
+        self.draft = Own::default();
+        host.settings_pending(SETTINGS, self.pending());
+        self.draw_settings(host);
+    }
+
     fn settings_changed(&mut self, host: &Host, settings: &Settings) {
         self.shared().french = settings.locale.starts_with("fr");
         self.draw(host);
@@ -436,6 +502,8 @@ fn main() -> std::io::Result<()> {
         active_file: None,
         workspace: Vec::new(),
         data_dir: PathBuf::new(),
+        draft: Own::default(),
+        waits: false,
     })
 }
 
@@ -466,35 +534,62 @@ mod tests {
         assert!(page.contains("\"monospace_fonts\":true") && page.contains("Par défaut"));
     }
 
-    #[test]
-    fn the_settings_go_back_to_what_they_were_at_first() {
-        let mut settings = Own {
-            shell: "/bin/zsh".into(),
-            font: "Fira Code".into(),
-            font_size: 18,
-            history: 50_000,
-            notify: false,
-        };
-        let enabled = |settings: &Own| {
-            let page = serde_json::to_value(view::settings(settings, false)).unwrap();
-            let button = page["children"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|node| node["action"] == "reset")
-                .expect("the button")
-                .clone();
-            button["enabled"].as_bool().unwrap_or(true)
-        };
-        assert!(enabled(&settings));
-        let reset = UiEvent {
+    fn quiet() -> Host {
+        Host::to_writer(std::io::sink())
+    }
+
+    fn terminal() -> Terminal {
+        Terminal {
+            shared: Arc::default(),
+            active_file: None,
+            workspace: Vec::new(),
+            data_dir: PathBuf::new(),
+            draft: Own::default(),
+            waits: false,
+        }
+    }
+
+    fn pick(action: &str, value: serde_json::Value) -> UiEvent {
+        UiEvent {
             panel: SETTINGS.into(),
-            action: "reset".into(),
-            value: None,
-        };
-        assert!(apply_setting(&mut settings, &reset, false));
-        assert_eq!(settings, Own::default());
-        assert!(!enabled(&settings), "nothing left to reset");
+            action: action.into(),
+            value: Some(value),
+        }
+    }
+
+    #[test]
+    fn with_an_editor_that_waits_the_terminals_follow_what_was_applied_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut t = terminal();
+        t.data_dir = dir.path().to_path_buf();
+        let host = quiet();
+        t.settings_mode(&host, true);
+        t.setting(&host, &pick("shell", serde_json::json!("/bin/zsh")));
+        t.setting(&host, &pick("notify", serde_json::json!(false)));
+        assert_eq!(t.pending(), 2);
+        assert_eq!(t.shared().settings, Own::default(), "not applied yet");
+        assert!(!dir.path().join("settings.json").exists());
+        // Cancel goes back; Reset waits like a change; Apply keeps it.
+        t.settings_cancel(&host, SETTINGS);
+        assert_eq!((t.pending(), t.draft.clone()), (0, Own::default()));
+        t.setting(&host, &pick("shell", serde_json::json!("/bin/zsh")));
+        t.settings_reset(&host, SETTINGS);
+        assert_eq!(t.draft, Own::default());
+        t.setting(&host, &pick("font_size", serde_json::json!("16")));
+        t.settings_apply(&host, SETTINGS);
+        assert_eq!(t.shared().settings.font_size, 16);
+        assert_eq!(Own::load(dir.path()).font_size, 16);
+        assert_eq!(t.pending(), 0);
+    }
+
+    #[test]
+    fn with_an_editor_that_does_not_wait_a_change_is_kept_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut t = terminal();
+        t.data_dir = dir.path().to_path_buf();
+        t.setting(&quiet(), &pick("notify", serde_json::json!(false)));
+        assert!(!t.shared().settings.notify);
+        assert!(!Own::load(dir.path()).notify);
     }
 
     /// What the screen sends for Escape: it closes the search and doesn't
@@ -506,6 +601,8 @@ mod tests {
             active_file: None,
             workspace: Vec::new(),
             data_dir: PathBuf::new(),
+            draft: Own::default(),
+            waits: false,
         };
         let session = bash(6, 60);
         terminal.shared().push(session.clone());
