@@ -49,11 +49,11 @@ const TEXTS: [(&str, &str, &str); 33] = [
         "The settings could not be saved",
         "Les réglages n’ont pas pu être enregistrés",
     ),
-    ("set_shell", "Shell", "Shell"),
+    ("set_shell", "Shell (command interpreter)", "Shell (interpréteur de commandes)"),
     (
         "set_shell_hint",
-        "The program new terminals start. Empty: yours.",
-        "Le programme lancé par les nouveaux terminaux. Vide : le vôtre.",
+        "The shell is the program that reads what you type in the terminal and runs it: bash, zsh, fish… Leave it empty to use your system's ($SHELL), which suits almost everyone. Or give a path, such as /bin/zsh. It applies to the terminals opened from now on.",
+        "Le shell est le programme qui lit ce que vous tapez dans le terminal et l'exécute : bash, zsh, fish… Laissez vide pour utiliser celui de votre système ($SHELL), qui convient presque toujours. Ou donnez un chemin, par exemple /bin/zsh. Il s'applique aux terminaux ouverts à partir de maintenant.",
     ),
     ("set_font", "Font", "Police"),
     (
