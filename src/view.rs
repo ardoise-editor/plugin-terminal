@@ -197,20 +197,25 @@ fn scratch(s: &Terminals) -> Node {
         None => t(f, "scratch_no_terminal").to_string(),
     };
     let ready = s.current().is_some();
-    let header = row([
+    // The target has a line of its own (a long path would push the buttons
+    // out of a narrow pane); the buttons come under it.
+    let header = column([
         text(target).style(TextStyle::Muted),
-        fill(),
-        button(t(f, "scratch_run"), "scratch_run")
-            .icon("play")
-            .key("Ctrl+Enter")
-            .enabled(ready),
-        button(t(f, "scratch_run_all"), "scratch_run_all")
-            .button_style(ButtonStyle::Ghost)
-            .key("Ctrl+Shift+Enter")
-            .enabled(ready),
-        button(t(f, "close"), "scratch_toggle")
-            .button_style(ButtonStyle::Ghost)
-            .icon("x"),
+        row([
+            button(t(f, "scratch_run"), "scratch_run")
+                .icon("play")
+                .key("Ctrl+Enter")
+                .enabled(ready),
+            button(t(f, "scratch_run_all"), "scratch_run_all")
+                .button_style(ButtonStyle::Ghost)
+                .key("Ctrl+Shift+Enter")
+                .enabled(ready),
+            fill(),
+            button(t(f, "close"), "scratch_toggle")
+                .button_style(ButtonStyle::Ghost)
+                .icon("x"),
+        ])
+        .spacing(4.0),
     ])
     .spacing(4.0);
     // Each block of lines is framed when the cursor is in it: the one Run
