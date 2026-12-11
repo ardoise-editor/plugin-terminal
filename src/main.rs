@@ -4,6 +4,7 @@
 
 mod buffer;
 mod process;
+mod scratch;
 mod session;
 mod settings;
 mod snapshot;
@@ -76,6 +77,33 @@ impl Terminal {
     fn new_beside(&self, host: &Host) {
         let dir = self.shared().dir_for_new(self.start_dir());
         self.new_tab(host, &dir);
+    }
+
+    /// Sends the block at the cursor, the selection, or everything, to the
+    /// terminal in front and runs it. The editor is asked where its cursor
+    /// is, off the thread that hears the events.
+    fn run_scratch(&self, host: &Host, all: bool) {
+        let (shared, host) = (self.shared.clone(), host.clone());
+        std::thread::spawn(move || {
+            let kept = shared
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .scratch
+                .clone();
+            let script = match host.editor_state(PANEL, "scratch") {
+                Ok(found) if all => found.text,
+                Ok(found) => scratch::pick(&found.text, found.cursor, found.anchor),
+                Err(_) if all => kept,
+                Err(_) => return,
+            };
+            let mut s = shared.lock().unwrap_or_else(|e| e.into_inner());
+            match s.run_text(&script) {
+                Ok(()) => {}
+                Err(tabs::NotSent::NoTerminal) => host.notify(t(s.french, "scratch_no_terminal")),
+                Err(tabs::NotSent::FullScreen) => host.notify(t(s.french, "scratch_full_screen")),
+            }
+            session::OUTPUT.fetch_add(1, Ordering::Relaxed);
+        });
     }
 
     fn draw(&self, host: &Host) {
@@ -211,6 +239,7 @@ impl Plugin for Terminal {
             let mut s = self.shared();
             s.french = params.settings.locale.starts_with("fr");
             s.settings = Own::load(&params.data_dir);
+            s.scratch = scratch::load(&params.data_dir);
             s.settings.clone()
         };
         self.draft = kept;
@@ -333,6 +362,25 @@ impl Plugin for Terminal {
                 let mut s = self.shared();
                 s.send_text(&typed);
                 s.grab += 1;
+            }
+            "scratch_toggle" => {
+                let mut s = self.shared();
+                s.scratch_open = !s.scratch_open;
+                // Closed: the keyboard goes back to the screen.
+                if !s.scratch_open {
+                    s.grab += 1;
+                }
+            }
+            // The text of the editor: kept, with nothing to draw again (the
+            // editor holds what is typed in it).
+            "scratch" => {
+                self.shared().scratch = typed;
+                scratch::save(&self.data_dir, &self.shared().scratch);
+                return;
+            }
+            "scratch_run" | "scratch_run_all" => {
+                self.run_scratch(host, event.action == "scratch_run_all");
+                return;
             }
             "search" => {
                 let mut s = self.shared();

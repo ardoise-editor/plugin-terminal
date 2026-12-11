@@ -81,6 +81,20 @@ pub struct Terminals {
     pub french: bool,
     /// The panel is open: its screen is drawn as the shells print.
     pub shown: bool,
+    /// The script editor is open beside the screen, and its text, shared by
+    /// all the terminals.
+    pub scratch_open: bool,
+    pub scratch: String,
+}
+
+/// Why a script was not sent.
+#[derive(Debug, PartialEq, Eq)]
+pub enum NotSent {
+    /// There is no terminal to send it to.
+    NoTerminal,
+    /// A program owns the whole screen (an editor, a pager): the text would
+    /// be typed into it.
+    FullScreen,
 }
 
 /// The name of a folder as a tab says it.
@@ -437,9 +451,28 @@ impl Terminals {
     /// Puts a text on the command line of the terminal in front, as a paste.
     /// Nothing is run by it where the shell takes pastes as such.
     pub fn send_text(&mut self, text: &str) {
+        let _ = self.send(text, false);
+    }
+
+    /// Sends a script to the terminal in front and runs it. Where the shell
+    /// takes pastes as such it gets the whole text in one go (a block, a
+    /// heredoc, a line ending in `\`), then Enter; otherwise it is typed
+    /// line by line.
+    pub fn run_text(&mut self, text: &str) -> Result<(), NotSent> {
+        self.send(text, true)
+    }
+
+    fn send(&mut self, text: &str, run: bool) -> Result<(), NotSent> {
         let Some(tab) = self.current_mut() else {
-            return;
+            return Err(NotSent::NoTerminal);
         };
+        let (bracketed, full_screen) = tab
+            .session
+            .with_parser(|p| (p.screen().bracketed_paste(), p.screen().alternate_screen()))
+            .unwrap_or((false, false));
+        if run && full_screen {
+            return Err(NotSent::FullScreen);
+        }
         tab.selection = None;
         // No escape sequence may come with it: one could end the paste.
         let safe: String = text
@@ -449,18 +482,18 @@ impl Terminals {
             .collect();
         let safe = safe.trim_end_matches('\n');
         if safe.is_empty() {
-            return;
+            return Ok(());
         }
-        let bracketed = tab
-            .session
-            .with_parser(|p| p.screen().bracketed_paste())
-            .unwrap_or(false);
         if bracketed {
             tab.session
                 .write(format!("\x1b[200~{safe}\x1b[201~").as_bytes());
         } else {
             tab.session.write(safe.replace('\n', "\r").as_bytes());
         }
+        if run {
+            tab.session.write(b"\r");
+        }
+        Ok(())
     }
 }
 
@@ -677,6 +710,22 @@ mod tests {
         // It is only the text: nothing ran, and nothing was entered.
         std::thread::sleep(Duration::from_millis(300));
         assert!(!text(&session).contains("sent-5"), "{}", text(&session));
+    }
+
+    #[test]
+    fn a_script_runs_in_the_terminal_in_front_as_one_block() {
+        let mut s = Terminals::default();
+        assert_eq!(s.run_text("echo x"), Err(NotSent::NoTerminal));
+        s.push(bash(6, 40));
+        let session = s.tabs[0].session.clone();
+        s.run_text("for i in 1 2\ndo echo RUN-$i\ndone").unwrap();
+        assert!(wait_for(&session, "RUN-2"));
+        // A program that owns the screen gets nothing.
+        session.write(b"printf '\\033[?1049h'\r");
+        assert!(wait_until(|| session
+            .with_parser(|p| p.screen().alternate_screen())
+            .unwrap_or(false)));
+        assert_eq!(s.run_text("echo no"), Err(NotSent::FullScreen));
     }
 
     #[test]

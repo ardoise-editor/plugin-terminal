@@ -1,6 +1,20 @@
 //! The texts of the plugin, in English and French.
 
-const TEXTS: [(&str, &str, &str); 33] = [
+const TEXTS: [(&str, &str, &str); 39] = [
+    ("scratch", "Script editor", "Éditeur de script"),
+    ("scratch_run", "Run", "Exécuter"),
+    ("scratch_run_all", "Run all", "Tout exécuter"),
+    ("scratch_target", "Runs in", "S'exécute dans"),
+    (
+        "scratch_no_terminal",
+        "No terminal to run in: + opens one",
+        "Aucun terminal où exécuter : + en ouvre un",
+    ),
+    (
+        "scratch_full_screen",
+        "A program fills the screen of this terminal: nothing was sent",
+        "Un programme occupe tout l'écran de ce terminal : rien n'a été envoyé",
+    ),
     ("close", "Close", "Fermer"),
     ("new", "New terminal", "Nouveau terminal"),
     ("find", "Find", "Chercher"),

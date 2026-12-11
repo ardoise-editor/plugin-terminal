@@ -63,6 +63,11 @@ fn tab_bar(s: &Terminals) -> Node {
     );
     bar.push(fill());
     bar.push(
+        toggle(t(f, "scratch"), "scratch_toggle", s.scratch_open)
+            .icon("file-code")
+            .tooltip(t(f, "scratch")),
+    );
+    bar.push(
         toggle(t(f, "find"), "search", s.search.is_some())
             .icon("search")
             .enabled(!s.tabs.is_empty()),
@@ -170,6 +175,47 @@ fn screen(s: &Terminals, tab: &Tab) -> Option<Screen> {
     Some(screen)
 }
 
+/// The screen and the editor, with a line between them to drag.
+fn side_by_side(screen: Node, editor: Node) -> Node {
+    let mut node = split(screen, editor, 0.62);
+    if let Node::Split { id, .. } = &mut node {
+        *id = Some("scratch_split".into());
+    }
+    node
+}
+
+/// The script editor: where it runs, Run and Run all, and the text.
+fn scratch(s: &Terminals) -> Node {
+    let f = s.french;
+    let target = match s.current() {
+        Some(tab) => format!(
+            "{} : {} · {}",
+            t(f, "scratch_target"),
+            tab.title,
+            tab.session.cwd().display()
+        ),
+        None => t(f, "scratch_no_terminal").to_string(),
+    };
+    let ready = s.current().is_some();
+    let header = row([
+        text(target).style(TextStyle::Muted),
+        fill(),
+        button(t(f, "scratch_run"), "scratch_run")
+            .icon("play")
+            .key("Ctrl+Enter")
+            .enabled(ready),
+        button(t(f, "scratch_run_all"), "scratch_run_all")
+            .button_style(ButtonStyle::Ghost)
+            .key("Ctrl+Shift+Enter")
+            .enabled(ready),
+        button(t(f, "close"), "scratch_toggle")
+            .button_style(ButtonStyle::Ghost)
+            .icon("x"),
+    ])
+    .spacing(4.0);
+    column([header, editor("scratch", &s.scratch, "sh")]).spacing(4.0)
+}
+
 pub fn panel(s: &mut Terminals) -> Node {
     s.refresh_search(false);
     let s = &*s;
@@ -179,9 +225,18 @@ pub fn panel(s: &mut Terminals) -> Node {
     match s.current() {
         Some(tab) => {
             if let Some(screen) = screen(s, tab) {
-                body.push(Node::Screen(Box::new(screen)));
+                let screen = Node::Screen(Box::new(screen));
+                body.push(if s.scratch_open {
+                    side_by_side(screen, scratch(s))
+                } else {
+                    screen
+                });
             }
         }
+        None if s.scratch_open => body.push(side_by_side(
+            text(t(s.french, "none")).style(TextStyle::Muted),
+            scratch(s),
+        )),
         None => body.push(text(t(s.french, "none")).style(TextStyle::Muted)),
     }
     column(body).spacing(4.0)
@@ -268,6 +323,22 @@ mod tests {
         ] {
             assert!(text.contains(part), "{part}\n{text}");
         }
+        // The script editor is a split beside the screen, with its two runs.
+        s.scratch_open = true;
+        s.scratch = "ls".into();
+        let text = page(&mut s);
+        for part in [
+            "\"type\":\"split\"",
+            "scratch_split",
+            "\"id\":\"scratch\"",
+            "scratch_run_all",
+            "Ctrl+Enter",
+            "Runs in",
+        ] {
+            assert!(text.contains(part), "{part}\n{text}");
+        }
+        s.scratch_open = false;
+        assert!(!page(&mut s).contains("scratch_split"));
         s.close_search();
         s.closing = Some(2);
         s.renaming = Some((2, "name".into()));
