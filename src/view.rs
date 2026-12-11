@@ -197,17 +197,30 @@ fn scratch(s: &Terminals) -> Node {
         None => t(f, "scratch_no_terminal").to_string(),
     };
     let ready = s.current().is_some();
+    let modifier = if cfg!(target_os = "macos") {
+        "Cmd"
+    } else {
+        "Ctrl"
+    };
     // The target has a line of its own (a long path would push the buttons
     // out of a narrow pane); the buttons come under it.
     let header = column([
         text(target).style(TextStyle::Muted),
         row([
+            // Two pictos, each with its tooltip: the one run is the block
+            // framed (or the selection), the other everything.
             button(t(f, "scratch_run"), "scratch_run")
                 .icon("play")
+                .tooltip(format!("{} ({}+Enter)", t(f, "scratch_run"), modifier))
                 .key("Ctrl+Enter")
                 .enabled(ready),
             button(t(f, "scratch_run_all"), "scratch_run_all")
-                .button_style(ButtonStyle::Ghost)
+                .icon("list-ordered")
+                .tooltip(format!(
+                    "{} ({}+Shift+Enter)",
+                    t(f, "scratch_run_all"),
+                    modifier
+                ))
                 .key("Ctrl+Shift+Enter")
                 .enabled(ready),
             fill(),
@@ -343,6 +356,8 @@ mod tests {
             "\"regions\":[[0,0]]",
             "Ctrl+Enter",
             "Runs in",
+            "list-ordered",
+            "\"tooltip\":",
         ] {
             assert!(text.contains(part), "{part}\n{text}");
         }

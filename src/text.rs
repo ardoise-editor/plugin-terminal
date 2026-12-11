@@ -2,8 +2,8 @@
 
 const TEXTS: [(&str, &str, &str); 39] = [
     ("scratch", "Script editor", "Éditeur de script"),
-    ("scratch_run", "Run", "Exécuter"),
-    ("scratch_run_all", "Run all", "Tout exécuter"),
+    ("scratch_run", "Run the selection or the block", "Exécuter la sélection ou le bloc"),
+    ("scratch_run_all", "Run everything", "Tout exécuter"),
     ("scratch_target", "Runs in", "S'exécute dans"),
     (
         "scratch_no_terminal",
