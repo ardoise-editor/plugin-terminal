@@ -1,6 +1,31 @@
 //! The texts of the plugin, in English and French.
 
-const TEXTS: [(&str, &str, &str); 39] = [
+const TEXTS: [(&str, &str, &str); 63] = [
+    ("scratch_save", "Keep this script", "Garder ce script"),
+    ("scratch_edit", "Script", "Script"),
+    ("scratch_saved", "Kept", "Gardés"),
+    ("scratch_history", "History", "Historique"),
+    ("scratch_name_hint", "Name of the script", "Nom du script"),
+    ("scratch_keep", "Keep", "Garder"),
+    ("scratch_cancel", "Cancel", "Annuler"),
+    ("scratch_run_anyway", "Run anyway", "Exécuter quand même"),
+    ("scratch_no_saved", "No script kept: the disk button of the editor keeps the selection, or the whole text", "Aucun script gardé : le bouton disquette de l'éditeur garde la sélection, ou tout le texte"),
+    ("scratch_no_history", "Nothing run yet", "Rien d'exécuté pour l'instant"),
+    ("scratch_add", "Add to the editor", "Ajouter à l'éditeur"),
+    ("scratch_run_this", "Run in the terminal in front", "Exécuter dans le terminal au premier plan"),
+    ("scratch_delete", "Delete", "Supprimer"),
+    ("scratch_clear", "Clear the history", "Vider l'historique"),
+    ("guard_rm", "This deletes files for good (rm -r / -f)", "Ceci supprime des fichiers définitivement (rm -r / -f)"),
+    ("guard_sudo", "This runs with the rights of an administrator (sudo)", "Ceci s'exécute avec les droits d'administrateur (sudo)"),
+    ("guard_dd", "This writes straight to a device or a file (dd of=)", "Ceci écrit directement sur un périphérique ou un fichier (dd of=)"),
+    ("guard_disk", "This formats or overwrites a disk", "Ceci formate ou écrase un disque"),
+    ("guard_pipe", "This runs a script downloaded on the fly (curl | sh)", "Ceci exécute un script téléchargé à la volée (curl | sh)"),
+    ("guard_chmod", "This changes rights over a whole tree (chmod / chown -R)", "Ceci change les droits de toute une arborescence (chmod / chown -R)"),
+    ("guard_git", "This can lose commits or changes (force push, reset --hard, clean -f)", "Ceci peut perdre des commits ou des modifications (push --force, reset --hard, clean -f)"),
+    ("guard_fork", "This looks like a fork bomb", "Ceci ressemble à une fork bomb"),
+    ("guard_long", "A long script: read it once more before it runs", "Un long script : relisez-le avant de l'exécuter"),
+    ("set_scratch_guard", "Ask before the script editor runs something that looks dangerous", "Demander avant que l'éditeur de script exécute ce qui semble dangereux"),
+
     ("scratch", "Script editor", "Éditeur de script"),
     ("scratch_run", "Run the selection or the block", "Exécuter la sélection ou le bloc"),
     ("scratch_run_all", "Run everything", "Tout exécuter"),
