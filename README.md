@@ -10,6 +10,7 @@ Shells in tabs under the editor of [Ardoise Editor](https://github.com/ardoise-e
 - **Right click:** Copy, Paste, Select all, Copy all output, Find, Clear, New, Rename, Previous, Next, Close.
 - **Shortcuts**, with Ctrl+Shift (Cmd on macOS): C and V copy and paste, A selects all, F finds, K clears, T opens a terminal, W closes it. Ctrl+PageUp / PageDown change of terminal, Shift+PageUp / PageDown go through the history, Ctrl+Insert and Shift+Insert copy and paste.
 - **From the editor:** *Send to Terminal* puts the selected text on the command line.
+- **Script editor** (needs Ardoise 2.20): the file button of the tab bar opens a small editor beside the screen, one text shared by all the terminals. Everything typed there is kept: close the editor, or the editor, and it is all there when it opens again. Paste commands or a script; the blocks of lines (between blank lines) are framed as you move, and Run (Cmd/Ctrl+Enter) sends the selection, or the framed block, to the terminal in front, which is named above the editor; Run all (Cmd/Ctrl+Shift+Enter) sends everything. A shell that takes pastes as such gets the text as one block (loops, heredocs, `\` continuations); a program that fills the screen (vim, less) gets nothing. Before something that looks dangerous runs (`rm -r`, `sudo`, `dd of=`, `curl | sh`, `git push --force`, a long script…) it asks; this can be turned off in the settings.
 - **Settings** (Preferences › Plugins): shell, font, size of the text, lines of history, notification, and a button to go back to the defaults.
 
 ## Build

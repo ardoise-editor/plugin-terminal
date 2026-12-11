@@ -1,6 +1,6 @@
 [package]
 name = "ardoise-terminal"
-version = "1.3.1"
+version = "1.4.0"
 edition = "2021"
 rust-version = "1.90"
 publish = false
@@ -12,7 +12,7 @@ name = "terminal"
 path = "src/main.rs"
 
 [dependencies]
-ardoise-plugin = { git = "https://github.com/ardoise-editor/plugin-sdk", tag = "v0.19.0" }
+ardoise-plugin = { git = "https://github.com/ardoise-editor/plugin-sdk", tag = "v0.25.0" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 regex = "1"

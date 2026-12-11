@@ -24,6 +24,9 @@ pub struct Settings {
     pub history: usize,
     /// Says when a long command ends out of view.
     pub notify: bool,
+    /// Asks before a script that looks dangerous is run from the script
+    /// editor.
+    pub scratch_guard: bool,
 }
 
 impl Default for Settings {
@@ -34,6 +37,7 @@ impl Default for Settings {
             font_size: 0,
             history: crate::session::SCROLLBACK,
             notify: true,
+            scratch_guard: true,
         }
     }
 }
@@ -86,6 +90,7 @@ mod tests {
             font_size: 15,
             history: 10_000,
             notify: false,
+            scratch_guard: false,
         };
         mine.save(dir.path()).unwrap();
         assert_eq!(Settings::load(dir.path()), mine);

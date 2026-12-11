@@ -3,7 +3,9 @@
 //! sends back what is typed; the plugin runs them and keeps their history.
 
 mod buffer;
+mod guard;
 mod process;
+mod scratch;
 mod session;
 mod settings;
 mod snapshot;
@@ -78,6 +80,68 @@ impl Terminal {
         self.new_tab(host, &dir);
     }
 
+    /// Sends the block at the cursor, the selection, or everything, to the
+    /// terminal in front and runs it. The editor is asked where its cursor
+    /// is, off the thread that hears the events.
+    fn run_scratch(&self, host: &Host, all: bool) {
+        let (shared, host) = (self.shared.clone(), host.clone());
+        std::thread::spawn(move || {
+            let kept = lock(&shared).scratch.clone();
+            let script = match host.editor_state(PANEL, "scratch") {
+                Ok(found) if all => found.text,
+                Ok(found) => scratch::pick(&found.text, found.cursor, found.anchor),
+                Err(_) if all => kept,
+                Err(_) => return,
+            };
+            submit(&shared, &host, script, false);
+        });
+    }
+
+    /// What the script editor is asked: its text, Run, the guard. `None`:
+    /// not for it; else whether to draw again.
+    fn scratch_event(&mut self, host: &Host, event: &UiEvent) -> Option<bool> {
+        let action = event.action.as_str();
+        let dir = self.data_dir.clone();
+        let mut s = self.shared();
+        match action {
+            "scratch_toggle" => {
+                s.scratch_open = !s.scratch_open;
+                // Closed: the keyboard goes back to the screen. The text
+                // stays, kept in the data folder: it is there when the
+                // editor is opened again, in this session or another.
+                if !s.scratch_open {
+                    s.grab += 1;
+                }
+            }
+            // The text of the editor: kept, with nothing to draw again unless
+            // its blocks changed (the editor holds what is typed in it).
+            "scratch" => {
+                let typed = event.text().unwrap_or_default().to_string();
+                let changed = scratch::blocks(&s.scratch) != scratch::blocks(&typed);
+                s.scratch = typed;
+                scratch::save(&dir, &s.scratch);
+                return Some(changed);
+            }
+            "scratch_run" | "scratch_run_all" => {
+                drop(s);
+                self.run_scratch(host, action == "scratch_run_all");
+                return Some(false);
+            }
+            "guard_cancel" => s.confirm = None,
+            "guard_run" => {
+                let Some((script, _)) = s.confirm.take() else {
+                    return Some(true);
+                };
+                drop(s);
+                let (shared, host) = (self.shared.clone(), host.clone());
+                std::thread::spawn(move || submit(&shared, &host, script, true));
+                return Some(false);
+            }
+            _ => return None,
+        }
+        Some(true)
+    }
+
     fn draw(&self, host: &Host) {
         let mut s = self.shared();
         for notice in s.poll(Instant::now()).1 {
@@ -101,6 +165,7 @@ impl Terminal {
             kept.font_size != d.font_size,
             kept.history != d.history,
             kept.notify != d.notify,
+            kept.scratch_guard != d.scratch_guard,
         ]
         .into_iter()
         .filter(|changed| *changed)
@@ -165,6 +230,38 @@ impl Terminal {
     }
 }
 
+fn lock(shared: &Mutex<Terminals>) -> std::sync::MutexGuard<'_, Terminals> {
+    shared.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Runs a script from the script editor in the terminal in front. What looks
+/// dangerous waits for a yes (unless `force`, or the guard is off).
+fn submit(shared: &Mutex<Terminals>, host: &Host, script: String, force: bool) {
+    let mut s = lock(shared);
+    if script.trim().is_empty() {
+        return;
+    }
+    if !force && s.settings.scratch_guard {
+        if let Some(why) = guard::danger(&script) {
+            s.confirm = Some((script, why));
+            if s.shown {
+                host.render(PANEL, view::panel(&mut s));
+            }
+            return;
+        }
+    }
+    s.confirm = None;
+    match s.run_text(&script) {
+        Ok(()) => {}
+        Err(tabs::NotSent::NoTerminal) => host.notify(t(s.french, "scratch_no_terminal")),
+        Err(tabs::NotSent::FullScreen) => host.notify(t(s.french, "scratch_full_screen")),
+    }
+    session::OUTPUT.fetch_add(1, Ordering::Relaxed);
+    if s.shown {
+        host.render(PANEL, view::panel(&mut s));
+    }
+}
+
 /// Applies what was done on the settings page; `false` if it was not one
 /// of its controls.
 fn apply_setting(settings: &mut Own, event: &UiEvent, french: bool) -> bool {
@@ -182,6 +279,9 @@ fn apply_setting(settings: &mut Own, event: &UiEvent, french: bool) -> bool {
             };
         }
         "notify" => settings.notify = event.checked().unwrap_or(settings.notify),
+        "scratch_guard" => {
+            settings.scratch_guard = event.checked().unwrap_or(settings.scratch_guard)
+        }
         "font_size" => {
             let Some(picked) = event.text() else {
                 return false;
@@ -211,6 +311,7 @@ impl Plugin for Terminal {
             let mut s = self.shared();
             s.french = params.settings.locale.starts_with("fr");
             s.settings = Own::load(&params.data_dir);
+            s.scratch = scratch::load(&params.data_dir);
             s.settings.clone()
         };
         self.draft = kept;
@@ -321,6 +422,14 @@ impl Plugin for Terminal {
             // shows at the next frame.
             session::OUTPUT.fetch_add(1, Ordering::Relaxed);
             return;
+        }
+        match self.scratch_event(host, event) {
+            Some(true) => {
+                self.draw(host);
+                return;
+            }
+            Some(false) => return,
+            None => {}
         }
         let typed = event.text().unwrap_or_default().to_string();
         match event.action.as_str() {

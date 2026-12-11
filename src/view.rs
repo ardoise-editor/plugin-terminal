@@ -63,6 +63,11 @@ fn tab_bar(s: &Terminals) -> Node {
     );
     bar.push(fill());
     bar.push(
+        toggle(t(f, "scratch"), "scratch_toggle", s.scratch_open)
+            .icon("file-code")
+            .tooltip(t(f, "scratch")),
+    );
+    bar.push(
         toggle(t(f, "find"), "search", s.search.is_some())
             .icon("search")
             .enabled(!s.tabs.is_empty()),
@@ -170,6 +175,77 @@ fn screen(s: &Terminals, tab: &Tab) -> Option<Screen> {
     Some(screen)
 }
 
+/// The screen and the editor, with a line between them to drag.
+fn side_by_side(screen: Node, editor: Node) -> Node {
+    let mut node = split(screen, editor, 0.62);
+    if let Node::Split { id, .. } = &mut node {
+        *id = Some("scratch_split".into());
+    }
+    node
+}
+
+/// The script editor: Run, Run all, the guard, where it runs, and the text.
+fn scratch(s: &Terminals) -> Node {
+    let f = s.french;
+    let target = match s.current() {
+        Some(tab) => format!(
+            "{} : {} · {}",
+            t(f, "scratch_target"),
+            tab.title,
+            tab.session.cwd().display()
+        ),
+        None => t(f, "scratch_no_terminal").to_string(),
+    };
+    let ready = s.current().is_some();
+    let modifier = if cfg!(target_os = "macos") {
+        "Cmd"
+    } else {
+        "Ctrl"
+    };
+    let mut body = vec![row([
+        // Pictos with a tooltip: Run runs the selection or the block framed,
+        // Run all everything.
+        button(t(f, "scratch_run"), "scratch_run")
+            .icon("play")
+            .tooltip(format!("{} ({}+Enter)", t(f, "scratch_run"), modifier))
+            .key("Ctrl+Enter")
+            .enabled(ready),
+        button(t(f, "scratch_run_all"), "scratch_run_all")
+            .icon(FORWARD)
+            .tooltip(format!(
+                "{} ({}+Shift+Enter)",
+                t(f, "scratch_run_all"),
+                modifier
+            ))
+            .key("Ctrl+Shift+Enter")
+            .enabled(ready),
+        fill(),
+        button(t(f, "close"), "scratch_toggle")
+            .button_style(ButtonStyle::Ghost)
+            .icon("x"),
+    ])
+    .spacing(4.0)];
+    // The guard: what looks dangerous waits for a yes.
+    if let Some((_, why)) = &s.confirm {
+        body.push(text(format!("⚠ {}", t(f, why))).style(TextStyle::Error));
+        body.push(
+            row([
+                button(t(f, "scratch_run_anyway"), "guard_run").button_style(ButtonStyle::Danger),
+                button(t(f, "scratch_cancel"), "guard_cancel"),
+            ])
+            .spacing(4.0),
+        );
+    }
+    body.push(text(target).style(TextStyle::Muted));
+    // Each block of lines is framed when the cursor is in it: the one Run
+    // runs.
+    body.push(editor("scratch", &s.scratch, "sh").regions(crate::scratch::blocks(&s.scratch)));
+    column(body).spacing(4.0)
+}
+
+/// The "forward" glyph of the Nerd Fonts: two arrows to the right.
+const FORWARD: &str = "\u{f04e}";
+
 pub fn panel(s: &mut Terminals) -> Node {
     s.refresh_search(false);
     let s = &*s;
@@ -179,9 +255,18 @@ pub fn panel(s: &mut Terminals) -> Node {
     match s.current() {
         Some(tab) => {
             if let Some(screen) = screen(s, tab) {
-                body.push(Node::Screen(Box::new(screen)));
+                let screen = Node::Screen(Box::new(screen));
+                body.push(if s.scratch_open {
+                    side_by_side(screen, scratch(s))
+                } else {
+                    screen
+                });
             }
         }
+        None if s.scratch_open => body.push(side_by_side(
+            text(t(s.french, "none")).style(TextStyle::Muted),
+            scratch(s),
+        )),
         None => body.push(text(t(s.french, "none")).style(TextStyle::Muted)),
     }
     column(body).spacing(4.0)
@@ -219,6 +304,7 @@ pub fn settings(s: &Settings, french: bool) -> Node {
             Some(s.history.to_string()),
         ),
         checkbox("notify", t(f, "set_notify"), s.notify),
+        checkbox("scratch_guard", t(f, "set_scratch_guard"), s.scratch_guard),
     ])
     .spacing(10.0)
 }
@@ -268,6 +354,25 @@ mod tests {
         ] {
             assert!(text.contains(part), "{part}\n{text}");
         }
+        // The script editor is a split beside the screen, with its two runs.
+        s.scratch_open = true;
+        s.scratch = "ls".into();
+        let text = page(&mut s);
+        for part in [
+            "\"type\":\"split\"",
+            "scratch_split",
+            "\"id\":\"scratch\"",
+            "scratch_run_all",
+            "\"regions\":[[0,0]]",
+            "Ctrl+Enter",
+            "Runs in",
+            "\u{f04e}",
+            "\"tooltip\":",
+        ] {
+            assert!(text.contains(part), "{part}\n{text}");
+        }
+        s.scratch_open = false;
+        assert!(!page(&mut s).contains("scratch_split"));
         s.close_search();
         s.closing = Some(2);
         s.renaming = Some((2, "name".into()));
@@ -282,9 +387,36 @@ mod tests {
     }
 
     #[test]
+    fn the_script_editor_has_run_run_all_and_the_guard() {
+        let mut s = Terminals::default();
+        s.push(bash(6, 40));
+        s.scratch_open = true;
+        let page = |s: &mut Terminals| serde_json::to_string(&panel(s)).unwrap();
+        let text = page(&mut s);
+        for part in ["scratch_run", "scratch_run_all", "scratch_toggle"] {
+            assert!(text.contains(part), "{part}");
+        }
+        // Nothing of the kept scripts or the history is left.
+        assert!(!text.contains("scratch_view") && !text.contains("scratch_save"));
+        // A script that looks dangerous waits for a yes.
+        s.confirm = Some(("rm -rf x".into(), "guard_rm"));
+        let text = page(&mut s);
+        for part in ["guard_run", "guard_cancel", "deletes files"] {
+            assert!(text.contains(part), "{part}\n{text}");
+        }
+    }
+
+    #[test]
     fn the_settings_page_has_every_setting() {
         let page = serde_json::to_string(&settings(&Settings::default(), false)).unwrap();
-        for id in ["shell", "font", "font_size", "history", "notify"] {
+        for id in [
+            "shell",
+            "font",
+            "font_size",
+            "history",
+            "notify",
+            "scratch_guard",
+        ] {
             assert!(page.contains(&format!("\"id\":\"{id}\"")), "{id}");
         }
     }
