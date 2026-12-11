@@ -213,7 +213,10 @@ fn scratch(s: &Terminals) -> Node {
             .icon("x"),
     ])
     .spacing(4.0);
-    column([header, editor("scratch", &s.scratch, "sh")]).spacing(4.0)
+    // Each block of lines is framed when the cursor is in it: the one Run
+    // runs.
+    let editor = editor("scratch", &s.scratch, "sh").regions(crate::scratch::blocks(&s.scratch));
+    column([header, editor]).spacing(4.0)
 }
 
 pub fn panel(s: &mut Terminals) -> Node {
@@ -332,6 +335,7 @@ mod tests {
             "scratch_split",
             "\"id\":\"scratch\"",
             "scratch_run_all",
+            "\"regions\":[[0,0]]",
             "Ctrl+Enter",
             "Runs in",
         ] {

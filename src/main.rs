@@ -374,9 +374,17 @@ impl Plugin for Terminal {
             // The text of the editor: kept, with nothing to draw again (the
             // editor holds what is typed in it).
             "scratch" => {
-                self.shared().scratch = typed;
+                let reframe = {
+                    let mut s = self.shared();
+                    let changed = scratch::blocks(&s.scratch) != scratch::blocks(&typed);
+                    s.scratch = typed;
+                    changed
+                };
                 scratch::save(&self.data_dir, &self.shared().scratch);
-                return;
+                // The frames follow the blocks; nothing else to draw.
+                if !reframe {
+                    return;
+                }
             }
             "scratch_run" | "scratch_run_all" => {
                 self.run_scratch(host, event.action == "scratch_run_all");

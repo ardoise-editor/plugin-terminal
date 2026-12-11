@@ -37,28 +37,49 @@ fn offset(text: &str, at: TextPosition) -> usize {
     text.len()
 }
 
-/// What Run sends: the selection, else the block of lines around the cursor
-/// (up to the blank lines on each side of it).
+/// The lines (from 0, both ends in) of each block of the text: the lines
+/// between blank ones. The editor frames the one the cursor is in.
+pub fn blocks(text: &str) -> Vec<[usize; 2]> {
+    let mut out: Vec<[usize; 2]> = Vec::new();
+    let mut first = None;
+    let mut last = 0;
+    for (n, line) in text.split('\n').enumerate() {
+        if line.trim().is_empty() {
+            if let Some(start) = first.take() {
+                out.push([start, last]);
+            }
+        } else {
+            first.get_or_insert(n);
+            last = n;
+        }
+    }
+    if let Some(start) = first {
+        out.push([start, last]);
+    }
+    out
+}
+
+/// What Run sends: the selection, else the block the editor frames: the one
+/// the cursor is in, else the next one, else the last.
 pub fn pick(text: &str, cursor: TextPosition, anchor: Option<TextPosition>) -> String {
     if let Some(anchor) = anchor.filter(|a| *a != cursor) {
         let (a, b) = (offset(text, anchor), offset(text, cursor));
         return text[a.min(b)..a.max(b)].to_string();
     }
-    let lines: Vec<&str> = text.split('\n').collect();
-    let blank = |i: usize| lines[i].trim().is_empty();
-    let at = cursor.line.min(lines.len() - 1);
-    if blank(at) {
+    let blocks = blocks(text);
+    let Some([first, last]) = blocks
+        .iter()
+        .find(|[_, last]| cursor.line <= *last)
+        .or(blocks.last())
+        .copied()
+    else {
         return String::new();
-    }
-    let mut first = at;
-    while first > 0 && !blank(first - 1) {
-        first -= 1;
-    }
-    let mut last = at;
-    while last + 1 < lines.len() && !blank(last + 1) {
-        last += 1;
-    }
-    lines[first..=last].join("\n")
+    };
+    text.split('\n')
+        .skip(first)
+        .take(last - first + 1)
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 #[cfg(test)]
@@ -75,9 +96,12 @@ mod tests {
         assert_eq!(pick(text, at(1, 1), None), "cd /tmp\nls");
         assert_eq!(pick(text, at(4, 0), None), "echo a\necho b");
         assert_eq!(pick(text, at(6, 2), None), "pwd");
-        // On a blank line: nothing.
-        assert_eq!(pick(text, at(2, 0), None), "");
+        // On a blank line: the next block; past the last one, the last.
+        assert_eq!(pick(text, at(2, 0), None), "echo a\necho b");
+        assert_eq!(pick(text, at(9, 0), None), "pwd");
         assert_eq!(pick("", at(0, 0), None), "");
+        assert_eq!(blocks(text), vec![[0, 1], [3, 4], [6, 6]]);
+        assert_eq!(blocks("\n\na\n\n\nb\nc\n"), vec![[2, 2], [5, 6]]);
     }
 
     #[test]
