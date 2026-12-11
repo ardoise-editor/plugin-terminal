@@ -1,20 +1,8 @@
 //! The texts of the plugin, in English and French.
 
-const TEXTS: [(&str, &str, &str); 63] = [
-    ("scratch_save", "Keep this script", "Garder ce script"),
-    ("scratch_edit", "Script", "Script"),
-    ("scratch_saved", "Kept", "Gardés"),
-    ("scratch_history", "History", "Historique"),
-    ("scratch_name_hint", "Name of the script", "Nom du script"),
-    ("scratch_keep", "Keep", "Garder"),
+const TEXTS: [(&str, &str, &str); 51] = [
     ("scratch_cancel", "Cancel", "Annuler"),
     ("scratch_run_anyway", "Run anyway", "Exécuter quand même"),
-    ("scratch_no_saved", "No script kept: the disk button of the editor keeps the selection, or the whole text", "Aucun script gardé : le bouton disquette de l'éditeur garde la sélection, ou tout le texte"),
-    ("scratch_no_history", "Nothing run yet", "Rien d'exécuté pour l'instant"),
-    ("scratch_add", "Add to the editor", "Ajouter à l'éditeur"),
-    ("scratch_run_this", "Run in the terminal in front", "Exécuter dans le terminal au premier plan"),
-    ("scratch_delete", "Delete", "Supprimer"),
-    ("scratch_clear", "Clear the history", "Vider l'historique"),
     ("guard_rm", "This deletes files for good (rm -r / -f)", "Ceci supprime des fichiers définitivement (rm -r / -f)"),
     ("guard_sudo", "This runs with the rights of an administrator (sudo)", "Ceci s'exécute avec les droits d'administrateur (sudo)"),
     ("guard_dd", "This writes straight to a device or a file (dd of=)", "Ceci écrit directement sur un périphérique ou un fichier (dd of=)"),

@@ -5,7 +5,7 @@ use ardoise_plugin::ui::*;
 use crate::buffer;
 use crate::settings::{Settings, HISTORIES, SIZES};
 use crate::snapshot;
-use crate::tabs::{ScratchView, Tab, Terminals};
+use crate::tabs::{Tab, Terminals};
 use crate::text::t;
 
 /// What the right click on the screen offers besides Copy and Paste, with
@@ -184,53 +184,8 @@ fn side_by_side(screen: Node, editor: Node) -> Node {
     node
 }
 
-fn view_tab(s: &Terminals, key: &str, view: ScratchView) -> Node {
-    toggle(
-        t(s.french, key),
-        &format!("scratch_view:{}", view_name(view)),
-        s.scratch_view == view,
-    )
-}
-
-pub fn view_name(view: ScratchView) -> &'static str {
-    match view {
-        ScratchView::Edit => "edit",
-        ScratchView::Saved => "saved",
-        ScratchView::History => "history",
-    }
-}
-
-/// A picto button with its tooltip.
-fn picto(f: bool, key: &str, action: String, icon: &str) -> Node {
-    button(t(f, key), action)
-        .button_style(ButtonStyle::Ghost)
-        .icon(icon)
-        .tooltip(t(f, key))
-}
-
-/// The script editor: its three views (the text, the scripts kept, what was
-/// run) and, in the first, where it runs, Run, Run all, Keep, and the text.
-fn scratch(s: &Terminals, reveal: Option<usize>) -> Node {
-    let f = s.french;
-    let tabs = row([
-        view_tab(s, "scratch_edit", ScratchView::Edit),
-        view_tab(s, "scratch_saved", ScratchView::Saved),
-        view_tab(s, "scratch_history", ScratchView::History),
-        fill(),
-        button(t(f, "close"), "scratch_toggle")
-            .button_style(ButtonStyle::Ghost)
-            .icon("x"),
-    ])
-    .spacing(4.0);
-    let body = match s.scratch_view {
-        ScratchView::Edit => scratch_edit(s, reveal),
-        ScratchView::Saved => scratch_saved(s),
-        ScratchView::History => scratch_history(s),
-    };
-    column([tabs, body]).spacing(4.0)
-}
-
-fn scratch_edit(s: &Terminals, reveal: Option<usize>) -> Node {
+/// The script editor: Run, Run all, the guard, where it runs, and the text.
+fn scratch(s: &Terminals) -> Node {
     let f = s.french;
     let target = match s.current() {
         Some(tab) => format!(
@@ -249,7 +204,7 @@ fn scratch_edit(s: &Terminals, reveal: Option<usize>) -> Node {
     };
     let mut body = vec![row([
         // Pictos with a tooltip: Run runs the selection or the block framed,
-        // Run all everything; the third keeps the script.
+        // Run all everything.
         button(t(f, "scratch_run"), "scratch_run")
             .icon("play")
             .tooltip(format!("{} ({}+Enter)", t(f, "scratch_run"), modifier))
@@ -264,7 +219,10 @@ fn scratch_edit(s: &Terminals, reveal: Option<usize>) -> Node {
             ))
             .key("Ctrl+Shift+Enter")
             .enabled(ready),
-        picto(f, "scratch_save", "scratch_save".into(), "save"),
+        fill(),
+        button(t(f, "close"), "scratch_toggle")
+            .button_style(ButtonStyle::Ghost)
+            .icon("x"),
     ])
     .spacing(4.0)];
     // The guard: what looks dangerous waits for a yes.
@@ -278,109 +236,11 @@ fn scratch_edit(s: &Terminals, reveal: Option<usize>) -> Node {
             .spacing(4.0),
         );
     }
-    // A script being named to be kept.
-    if let Some((name, _)) = &s.saving {
-        body.push(
-            row([
-                input("save_name", name, t(f, "scratch_name_hint"))
-                    .focused()
-                    .on_submit("save_done")
-                    .on_cancel("save_cancel"),
-                button(t(f, "scratch_keep"), "save_done"),
-            ])
-            .spacing(4.0),
-        );
-    }
     body.push(text(target).style(TextStyle::Muted));
     // Each block of lines is framed when the cursor is in it: the one Run
     // runs.
-    let mut text_editor =
-        editor("scratch", &s.scratch, "sh").regions(crate::scratch::blocks(&s.scratch));
-    if let Some(line) = reveal {
-        let at = EditorPos { line, column: 0 };
-        text_editor = text_editor.selection(EditorSelection {
-            anchor: at,
-            cursor: at,
-        });
-    }
-    body.push(text_editor);
+    body.push(editor("scratch", &s.scratch, "sh").regions(crate::scratch::blocks(&s.scratch)));
     column(body).spacing(4.0)
-}
-
-/// The first line of a script, short, for a row.
-fn first_line(script: &str) -> String {
-    let first = script.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
-    let mut line: String = first.trim().chars().take(60).collect();
-    if first.trim().chars().count() > 60
-        || script.lines().filter(|l| !l.trim().is_empty()).count() > 1
-    {
-        line.push('…');
-    }
-    line
-}
-
-fn scratch_saved(s: &Terminals) -> Node {
-    let f = s.french;
-    if s.saved.is_empty() {
-        return text(t(f, "scratch_no_saved")).style(TextStyle::Muted);
-    }
-    let ready = s.current().is_some();
-    let rows: Vec<Node> = s
-        .saved
-        .iter()
-        .enumerate()
-        .map(|(i, saved)| {
-            row([
-                button(&saved.name, format!("saved_use:{i}"))
-                    .button_style(ButtonStyle::Ghost)
-                    .tooltip(format!(
-                        "{}: {}",
-                        t(f, "scratch_add"),
-                        first_line(&saved.text)
-                    )),
-                fill(),
-                picto(f, "scratch_run_this", format!("saved_run:{i}"), "play").enabled(ready),
-                picto(f, "scratch_delete", format!("saved_del:{i}"), "trash-2"),
-            ])
-            .spacing(4.0)
-        })
-        .collect();
-    scroll(column(rows).spacing(2.0))
-}
-
-fn scratch_history(s: &Terminals) -> Node {
-    let f = s.french;
-    if s.history.is_empty() {
-        return text(t(f, "scratch_no_history")).style(TextStyle::Muted);
-    }
-    let ready = s.current().is_some();
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    let mut rows = vec![row([
-        fill(),
-        picto(f, "scratch_clear", "hist_clear".into(), "trash-2"),
-    ])];
-    for (i, ran) in s.history.iter().enumerate() {
-        rows.push(
-            row([
-                button(first_line(&ran.text), format!("hist_use:{i}"))
-                    .button_style(ButtonStyle::Ghost)
-                    .tooltip(t(f, "scratch_add")),
-                fill(),
-                text(format!(
-                    "{} · {}",
-                    ran.terminal,
-                    crate::scratch::ago(now, ran.at, f)
-                ))
-                .style(TextStyle::Muted),
-                picto(f, "scratch_run_this", format!("hist_run:{i}"), "play").enabled(ready),
-                picto(f, "scratch_delete", format!("hist_del:{i}"), "x"),
-            ])
-            .spacing(4.0),
-        );
-    }
-    scroll(column(rows).spacing(2.0))
 }
 
 /// The "forward" glyph of the Nerd Fonts: two arrows to the right.
@@ -388,8 +248,6 @@ const FORWARD: &str = "\u{f04e}";
 
 pub fn panel(s: &mut Terminals) -> Node {
     s.refresh_search(false);
-    // The cursor goes to a line once, then the editor is left alone.
-    let reveal = s.reveal.take();
     let s = &*s;
     let mut body = vec![tab_bar(s)];
     body.extend(search_bar(s));
@@ -399,7 +257,7 @@ pub fn panel(s: &mut Terminals) -> Node {
             if let Some(screen) = screen(s, tab) {
                 let screen = Node::Screen(Box::new(screen));
                 body.push(if s.scratch_open {
-                    side_by_side(screen, scratch(s, reveal))
+                    side_by_side(screen, scratch(s))
                 } else {
                     screen
                 });
@@ -407,7 +265,7 @@ pub fn panel(s: &mut Terminals) -> Node {
         }
         None if s.scratch_open => body.push(side_by_side(
             text(t(s.french, "none")).style(TextStyle::Muted),
-            scratch(s, reveal),
+            scratch(s),
         )),
         None => body.push(text(t(s.french, "none")).style(TextStyle::Muted)),
     }
@@ -529,63 +387,23 @@ mod tests {
     }
 
     #[test]
-    fn the_script_editor_has_its_views_the_guard_and_the_name_field() {
-        use crate::scratch::{Ran, Saved};
+    fn the_script_editor_has_run_run_all_and_the_guard() {
         let mut s = Terminals::default();
         s.push(bash(6, 40));
         s.scratch_open = true;
         let page = |s: &mut Terminals| serde_json::to_string(&panel(s)).unwrap();
-        // The three views are tabs; the text has Keep.
         let text = page(&mut s);
-        for part in ["scratch_view:saved", "scratch_view:history", "scratch_save"] {
+        for part in ["scratch_run", "scratch_run_all", "scratch_toggle"] {
             assert!(text.contains(part), "{part}");
         }
-        // A script that looks dangerous waits for a yes; a name is asked.
+        // Nothing of the kept scripts or the history is left.
+        assert!(!text.contains("scratch_view") && !text.contains("scratch_save"));
+        // A script that looks dangerous waits for a yes.
         s.confirm = Some(("rm -rf x".into(), "guard_rm"));
-        s.saving = Some(("deploy".into(), "make".into()));
         let text = page(&mut s);
-        for part in [
-            "guard_run",
-            "guard_cancel",
-            "deletes files",
-            "save_name",
-            "save_done",
-        ] {
+        for part in ["guard_run", "guard_cancel", "deletes files"] {
             assert!(text.contains(part), "{part}\n{text}");
         }
-        // What was kept and what was run, each with its three actions.
-        s.scratch_view = ScratchView::Saved;
-        assert!(page(&mut s).contains("No script kept"));
-        s.saved.push(Saved {
-            name: "deploy".into(),
-            text: "make\nmake install".into(),
-        });
-        let text = page(&mut s);
-        for part in ["saved_use:0", "saved_run:0", "saved_del:0", "deploy"] {
-            assert!(text.contains(part), "{part}");
-        }
-        s.scratch_view = ScratchView::History;
-        assert!(page(&mut s).contains("Nothing run yet"));
-        s.history.push(Ran {
-            text: "ls -la".into(),
-            terminal: "tmp".into(),
-            at: 0,
-        });
-        let text = page(&mut s);
-        for part in [
-            "hist_use:0",
-            "hist_run:0",
-            "hist_del:0",
-            "hist_clear",
-            "ls -la",
-        ] {
-            assert!(text.contains(part), "{part}");
-        }
-        // The cursor goes to a line once.
-        s.scratch_view = ScratchView::Edit;
-        s.reveal = Some(3);
-        assert!(page(&mut s).contains("\"selection\""));
-        assert!(!page(&mut s).contains("\"selection\""));
     }
 
     #[test]

@@ -23,7 +23,7 @@ use ardoise_plugin::ui::ScreenInput;
 use ardoise_plugin::{run, Host, Plugin};
 
 use settings::Settings as Own;
-use tabs::{home, ScratchView, Terminals};
+use tabs::{home, Terminals};
 use text::t;
 
 const PANEL: &str = "terminal";
@@ -97,20 +97,18 @@ impl Terminal {
         });
     }
 
-    /// What the script editor is asked: its views, the scripts kept, the
-    /// history, the guard. `None`: not for it; else whether to draw again.
+    /// What the script editor is asked: its text, Run, the guard. `None`:
+    /// not for it; else whether to draw again.
     fn scratch_event(&mut self, host: &Host, event: &UiEvent) -> Option<bool> {
         let action = event.action.as_str();
-        let typed = event.text().unwrap_or_default().to_string();
-        let index = |verb: &str| -> Option<usize> {
-            action.strip_prefix(verb)?.strip_prefix(':')?.parse().ok()
-        };
         let dir = self.data_dir.clone();
         let mut s = self.shared();
         match action {
             "scratch_toggle" => {
                 s.scratch_open = !s.scratch_open;
-                // Closed: the keyboard goes back to the screen.
+                // Closed: the keyboard goes back to the screen. The text
+                // stays, kept in the data folder: it is there when the
+                // editor is opened again, in this session or another.
                 if !s.scratch_open {
                     s.grab += 1;
                 }
@@ -118,6 +116,7 @@ impl Terminal {
             // The text of the editor: kept, with nothing to draw again unless
             // its blocks changed (the editor holds what is typed in it).
             "scratch" => {
+                let typed = event.text().unwrap_or_default().to_string();
                 let changed = scratch::blocks(&s.scratch) != scratch::blocks(&typed);
                 s.scratch = typed;
                 scratch::save(&dir, &s.scratch);
@@ -128,45 +127,6 @@ impl Terminal {
                 self.run_scratch(host, action == "scratch_run_all");
                 return Some(false);
             }
-            "scratch_save" => {
-                drop(s);
-                let (shared, host) = (self.shared.clone(), host.clone());
-                std::thread::spawn(move || {
-                    let found = host.editor_state(PANEL, "scratch").ok();
-                    let mut s = lock(&shared);
-                    let text = match found {
-                        Some(f) => {
-                            scratch::selection(&f.text, f.cursor, f.anchor).unwrap_or(f.text)
-                        }
-                        None => s.scratch.clone(),
-                    };
-                    if text.trim().is_empty() {
-                        return;
-                    }
-                    s.saving = Some((scratch::default_name(&text), text));
-                    if s.shown {
-                        host.render(PANEL, view::panel(&mut s));
-                    }
-                });
-                return Some(false);
-            }
-            // The name field keeps what is typed in it.
-            "save_name" => {
-                if let Some((name, _)) = &mut s.saving {
-                    *name = typed;
-                }
-                return Some(false);
-            }
-            "save_done" => {
-                if let Some((name, text)) = s.saving.take() {
-                    let name = Some(name.trim().to_string())
-                        .filter(|n| !n.is_empty())
-                        .unwrap_or_else(|| scratch::default_name(&text));
-                    s.saved.push(scratch::Saved { name, text });
-                    scratch::save_saved(&dir, &s.saved);
-                }
-            }
-            "save_cancel" => s.saving = None,
             "guard_cancel" => s.confirm = None,
             "guard_run" => {
                 let Some((script, _)) = s.confirm.take() else {
@@ -177,47 +137,7 @@ impl Terminal {
                 std::thread::spawn(move || submit(&shared, &host, script, true));
                 return Some(false);
             }
-            "hist_clear" => {
-                s.history.clear();
-                scratch::save_history(&dir, &s.history);
-            }
-            _ => {
-                if let Some(view) = action.strip_prefix("scratch_view:") {
-                    s.scratch_view = match view {
-                        "saved" => ScratchView::Saved,
-                        "history" => ScratchView::History,
-                        _ => ScratchView::Edit,
-                    };
-                } else if let Some(i) = index("saved_use") {
-                    let text = s.saved.get(i)?.text.clone();
-                    s.add_to_scratch(&text, &dir);
-                } else if let Some(i) = index("hist_use") {
-                    let text = s.history.get(i)?.text.clone();
-                    s.add_to_scratch(&text, &dir);
-                } else if let Some(i) = index("saved_run").or_else(|| index("hist_run")) {
-                    let list = if action.starts_with("saved") {
-                        s.saved.get(i).map(|k| k.text.clone())
-                    } else {
-                        s.history.get(i).map(|r| r.text.clone())
-                    };
-                    let text = list?;
-                    drop(s);
-                    let (shared, host) = (self.shared.clone(), host.clone());
-                    std::thread::spawn(move || submit(&shared, &host, text, false));
-                    return Some(false);
-                } else if let Some(i) = index("saved_del") {
-                    if i < s.saved.len() {
-                        s.saved.remove(i);
-                        scratch::save_saved(&dir, &s.saved);
-                    }
-                } else {
-                    let i = index("hist_del")?;
-                    if i < s.history.len() {
-                        s.history.remove(i);
-                        scratch::save_history(&dir, &s.history);
-                    }
-                }
-            }
+            _ => return None,
         }
         Some(true)
     }
@@ -315,8 +235,7 @@ fn lock(shared: &Mutex<Terminals>) -> std::sync::MutexGuard<'_, Terminals> {
 }
 
 /// Runs a script from the script editor in the terminal in front. What looks
-/// dangerous waits for a yes (unless `force`, or the guard is off); what ran
-/// goes to the history.
+/// dangerous waits for a yes (unless `force`, or the guard is off).
 fn submit(shared: &Mutex<Terminals>, host: &Host, script: String, force: bool) {
     let mut s = lock(shared);
     if script.trim().is_empty() {
@@ -332,9 +251,8 @@ fn submit(shared: &Mutex<Terminals>, host: &Host, script: String, force: bool) {
         }
     }
     s.confirm = None;
-    let terminal = s.current().map(|tab| tab.title.clone()).unwrap_or_default();
     match s.run_text(&script) {
-        Ok(()) => s.record_run(script, terminal),
+        Ok(()) => {}
         Err(tabs::NotSent::NoTerminal) => host.notify(t(s.french, "scratch_no_terminal")),
         Err(tabs::NotSent::FullScreen) => host.notify(t(s.french, "scratch_full_screen")),
     }
@@ -394,9 +312,6 @@ impl Plugin for Terminal {
             s.french = params.settings.locale.starts_with("fr");
             s.settings = Own::load(&params.data_dir);
             s.scratch = scratch::load(&params.data_dir);
-            s.saved = scratch::load_saved(&params.data_dir);
-            s.history = scratch::load_history(&params.data_dir);
-            s.data_dir = params.data_dir.clone();
             s.settings.clone()
         };
         self.draft = kept;

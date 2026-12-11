@@ -8,7 +8,6 @@ use std::time::{Duration, Instant};
 use ardoise_plugin::ui::ScreenSelection;
 
 use crate::buffer::{self, Cell, Options, Place};
-use crate::scratch::{Ran, Saved};
 use crate::session::Session;
 use crate::settings::Settings;
 use crate::text::t;
@@ -86,26 +85,8 @@ pub struct Terminals {
     /// all the terminals.
     pub scratch_open: bool,
     pub scratch: String,
-    /// What the script editor shows: the text, the saved scripts, the runs.
-    pub scratch_view: ScratchView,
-    pub saved: Vec<Saved>,
-    pub history: Vec<Ran>,
-    /// A script being named to be kept: (name, text).
-    pub saving: Option<(String, String)>,
     /// A script that looks dangerous, and why, waiting for a yes.
     pub confirm: Option<(String, &'static str)>,
-    /// A line of the text the cursor is to go to, once.
-    pub reveal: Option<usize>,
-    /// Where the texts of the script editor are kept.
-    pub data_dir: PathBuf,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum ScratchView {
-    #[default]
-    Edit,
-    Saved,
-    History,
 }
 
 /// Why a script was not sent.
@@ -473,26 +454,6 @@ impl Terminals {
     /// Nothing is run by it where the shell takes pastes as such.
     pub fn send_text(&mut self, text: &str) {
         let _ = self.send(text, false);
-    }
-
-    /// Adds a script to the text of the script editor, as a block of its own,
-    /// and goes to it.
-    pub fn add_to_scratch(&mut self, script: &str, dir: &Path) {
-        let (text, line) = crate::scratch::append(&self.scratch, script);
-        self.scratch = text;
-        crate::scratch::save(dir, &self.scratch);
-        self.scratch_view = ScratchView::Edit;
-        self.reveal = Some(line);
-    }
-
-    /// Keeps a run in the history, with the terminal it went to.
-    pub fn record_run(&mut self, text: String, terminal: String) {
-        let at = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs());
-        let text = text.trim_matches('\n').to_string();
-        crate::scratch::record(&mut self.history, Ran { text, terminal, at });
-        crate::scratch::save_history(&self.data_dir, &self.history);
     }
 
     /// Sends a script to the terminal in front and runs it. Where the shell
